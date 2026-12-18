@@ -61,6 +61,7 @@ describe("python detectors", () => {
     ["cohere==5.0.0\n", "import cohere\nco = cohere.ClientV2()\n", "Cohere", "ai-provider/cohere-sdk", "cohere"],
     ["langchain-cohere==0.3.0\n", "from langchain_cohere import ChatCohere\nc = ChatCohere()\n", "Cohere", "ai-provider/cohere-sdk", "langchain_cohere"],
     ["groq==0.11.0\n", "from groq import Groq\nc = Groq()\n", "Groq", "ai-provider/groq-sdk", "groq"],
+    ["langchain-groq==0.2.0\n", "from langchain_groq import ChatGroq\nc = ChatGroq(model='llama-3.3-70b-versatile')\n", "Groq", "ai-provider/groq-sdk", "langchain_groq"],
     ["langchain-aws==0.2.0\n", "from langchain_aws import ChatBedrock\nc = ChatBedrock(model_id='m')\n", "AWS Bedrock", "ai-provider/bedrock-sdk", "langchain_aws"],
     ["ollama==0.4.0\n", "import ollama\nc = ollama.Client()\n", "Ollama", "ai-provider/ollama-sdk", "ollama"],
     ["langchain-ollama==0.2.0\n", "from langchain_ollama import ChatOllama\nc = ChatOllama(model='llama3')\n", "Ollama", "ai-provider/ollama-sdk", "langchain_ollama"],
@@ -76,12 +77,20 @@ describe("python detectors", () => {
 
   it("ignores the new providers in comments, docstrings, strings and test files", () => {
     const decoys = {
-      "requirements.txt": "groq==0.11.0\nmistralai==1.2.0\ncohere==5.0.0\nlangchain-aws==0.2.0\n",
-      "app/a.py": '"""import groq"""\n# from mistralai import Mistral\nNAMES = ["groq", "mistralai", "cohere", "langchain_aws"]\n',
-      "tests/test_a.py": "import groq\nimport cohere\n",
+      "requirements.txt": "groq==0.11.0\nmistralai==1.2.0\ncohere==5.0.0\nlangchain-aws==0.2.0\nlangchain-groq==0.2.0\n",
+      "app/a.py": '"""import groq"""\n# from mistralai import Mistral\n# from langchain_groq import ChatGroq\nNAMES = ["groq", "mistralai", "cohere", "langchain_aws", "langchain_groq"]\n',
+      "tests/test_a.py": "import groq\nimport cohere\nfrom langchain_groq import ChatGroq\n",
       "app/test_b.py": "from mistralai import Mistral\nfrom langchain_aws import ChatBedrock\n",
     };
     expect(factsOf(decoys).filter((f) => f.startsWith("ai_provider") || f.startsWith("data_flow"))).toEqual([]);
+  });
+
+  it("does not report LangChain modules that name no provider", () => {
+    const f = factsOf({
+      "requirements.txt": "langchain==0.3.0\nlangchain-community==0.3.0\n",
+      "app/a.py": "from langchain.chains import LLMChain\nfrom langchain_community.chat_models import ChatOpenAI\nimport langchain_community\nc = [LLMChain, ChatOpenAI, langchain_community]\n",
+    });
+    expect(f.filter((x) => (x.startsWith("ai_provider|") && !x.includes("none-found")) || x.startsWith("data_flow"))).toEqual([]);
   });
 
   it("traces request text into Mistral, Cohere and Groq calls", () => {
@@ -136,6 +145,27 @@ describe("python detectors", () => {
     expect(flow("import google.generativeai as palm\n\ndef handle(question):\n    return palm.generate_text(prompt=question)\n")).toEqual(["Google AI|high|4"]);
   });
 
+  it("does not take a call on a local object named like an SDK namespace for a model call (#57)", () => {
+    const flow = (code: string) => evidenceOf({ "app/chat.py": code }).facts.filter((f) => f.kind === "data_flow").map((f) => `${f.subject}|${f.confidence}|${f.locations?.[0]?.line}`);
+    const head = "from openai import OpenAI\nfrom .db import messages, responses, chat, embeddings\n\nclient = OpenAI()\n\n";
+    for (const call of [
+      "messages.create(content=user_text)",
+      "messages.stream(content=user_text)",
+      "responses.create(input=user_text)",
+      "embeddings.create(input=user_text)",
+      "chat.complete(messages=[{'role': 'user', 'content': user_text}])",
+      "chat.completions.create(messages=[{'role': 'user', 'content': user_text}])",
+    ]) {
+      expect(flow(`${head}def save(user_text):\n    ${call}\n    return client.responses.create(model='gpt-4o-mini', input='Say hi.')\n`), call).toEqual([]);
+    }
+    // The same calls on a client are still read.
+    expect(flow(`${head}def ask(user_text):\n    return client.responses.create(model='m', input=user_text)\n`)).toEqual(["OpenAI|high|7"]);
+    expect(flow(`${head}def ask(user_text):\n    return client.chat.completions.create(model='m', messages=[{'role': 'user', 'content': user_text}])\n`)).toEqual(["OpenAI|high|7"]);
+    expect(flow(`${head}class Bot:\n    def ask(self, user_text):\n        return self.client.chat.completions.create(model='m', messages=[{'role': 'user', 'content': user_text}])\n`)).toEqual(["OpenAI|high|8"]);
+    const anthropic = "import anthropic\nclient = anthropic.Anthropic()\n\ndef ask(user_text):\n    return client.messages.create(model='m', max_tokens=10, messages=[{'role': 'user', 'content': user_text}])\n";
+    expect(flow(anthropic)).toEqual(["Anthropic|high|5"]);
+  });
+
   it("reads generate_content positionally only in files that import Google's SDK (near-miss)", () => {
     const flow = (code: string) => evidenceOf({ "main.py": code }).facts.filter((f) => f.kind === "data_flow").map((f) => `${f.subject}|${f.confidence}|${f.locations?.[0]?.line}`);
     const seo = 'from openai import OpenAI\n\nclient = OpenAI()\n\n\ndef tagline():\n    r = client.chat.completions.create(model="gpt-4o-mini", messages=[{"role": "user", "content": "Write a tagline."}])\n    return r.choices[0].message.content\n\n\ndef page(slug):\n    return pages.generate_content(slug)\n';
@@ -165,12 +195,44 @@ describe("python detectors", () => {
   it("says LiteLLM and Ollama facts honestly, and asks what the code can't show", () => {
     const e = evidenceOf({ "a.py": "import litellm\nimport ollama\nx = [litellm, ollama]\n" });
     expect(e.facts.find((f) => f.subject === "LiteLLM")?.claim).toBe(
-      "The app uses the LiteLLM SDK from server code. LiteLLM sends requests on to model vendors chosen by model name and configuration, which the scan doesn't identify.",
+      "The app uses the LiteLLM library from server code. LiteLLM sends requests on to model vendors chosen by model name and configuration, which the scan doesn't identify.",
     );
     expect(e.facts.find((f) => f.subject === "Ollama")?.claim).toBe(
       "The app uses the Ollama client library from server code. The scan doesn't read where the Ollama server it talks to runs: it can be this machine or another one.",
     );
     expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-litellm-data-use", "UQ-litellm-routed-vendors", "UQ-ollama-data-use", "UQ-ollama-server-location"]);
+  });
+
+  it("asks about data use at Ollama and LiteLLM without assuming a provider account (issue #53)", () => {
+    const e = evidenceOf({ "a.py": "import litellm\nimport ollama\nimport openai\nx = [litellm, ollama, openai]\n" });
+    const q = (id: string) => e.unknowns.find((u) => u.id === id)!;
+    expect([q("UQ-ollama-data-use").question, q("UQ-ollama-data-use").why]).toEqual([
+      "Is anything this code sends to the Ollama server kept, logged or used to train models, by you or by whoever runs the server for you?",
+      "That depends on who runs the server and how it is set up, which the code doesn't show.",
+    ]);
+    expect([q("UQ-litellm-data-use").question, q("UQ-litellm-data-use").why]).toEqual([
+      "Do the model vendors that this code reaches through LiteLLM keep what it sends them or use it to train models?",
+      "That depends on each vendor's terms and settings, which the code doesn't show.",
+    ]);
+    for (const id of ["UQ-ollama-data-use", "UQ-litellm-data-use"]) {
+      expect(`${q(id).question} ${q(id).why}`, id).not.toMatch(/account/i);
+      // Still the data-use question, so the training answer in documents picks it up.
+      expect(q(id).topic, id).toBe("AI provider data use");
+    }
+    // Hosted providers keep their wording: they do have an account to configure.
+    expect(q("UQ-openai-data-use").question).toBe("Is OpenAI's data-retention or training opt-out configured on your account?");
+  });
+
+  it("says prompts go through the LiteLLM library, not to LiteLLM (issue #53)", () => {
+    const flowClaim = (code: string) => evidenceOf({ "a.py": code }).facts.filter((f) => f.kind === "data_flow").map((f) => f.claim);
+    const traced = "import litellm\n\ndef ask(q):\n    return litellm.completion(model='gpt-4o', messages=[{'role': 'user', 'content': q}])\n";
+    expect(flowClaim(traced)).toEqual(["Text taken from a request or function input is included in prompts the app sends to models through the LiteLLM library."]);
+    const untraced = "import litellm\n\nq = load()\nr = litellm.completion(model='gpt-4o', messages=[{'role': 'user', 'content': q}])\n";
+    expect(flowClaim(untraced)).toEqual(["Variable content is included in prompts the app sends to models through the LiteLLM library; its source isn't clear from the code."]);
+    for (const c of [...flowClaim(traced), ...flowClaim(untraced)]) expect(c).not.toMatch(/\bto LiteLLM\b/);
+    // Ollama is a server the code sends to, so its flow claim is unchanged.
+    const ollama = "import ollama\n\ndef ask(q):\n    return ollama.chat(model='llama3', messages=[{'role': 'user', 'content': q}])\n";
+    expect(flowClaim(ollama)).toEqual(["Text taken from a request or function input is included in prompts sent to Ollama."]);
   });
 
   it("ignores Ollama and LiteLLM in comments, docstrings, strings and test files", () => {
@@ -219,6 +281,11 @@ describe("python detectors", () => {
     expect(only.facts.find((f) => f.detector === "data-store/connection-string")?.confidence).toBe("medium");
     const both = evidenceOf({ "docker-compose.yml": "x: postgresql://app:${PW}@db/app\n", "a.py": "import asyncpg\n" });
     expect(both.facts.filter((f) => f.subject === "PostgreSQL").map((f) => f.detector)).toEqual(["data-store/postgres"]);
+  });
+
+  it("ignores a database URL in Python test fixtures", () => {
+    const e = evidenceOf({ "tests/conftest.py": 'db = "postgresql://app@db:5432/app"\n' });
+    expect(e.facts.filter((f) => f.detector === "data-store/connection-string")).toEqual([]);
   });
 
   it("keeps SQLAlchemy evidence alongside a medium-confidence code URL and ignores Python decoys", () => {
@@ -359,5 +426,62 @@ describe("django databases", () => {
     expect(sa.map((f) => f.subject)).toEqual(["SQLite"]);
     const generic = stores({ "site/settings.py": "DATABASES = {'default': env.db()}\n", "notes/models.py": models, "app/raw.py": "import psycopg\n" });
     expect(generic.map((f) => f.subject)).toEqual(["PostgreSQL"]);
+  });
+});
+
+describe("python sqlite3", () => {
+  const stores = (files: Record<string, string>) => evidenceOf(files).facts.filter((f) => f.kind === "data_store" && f.claimType !== "not-found");
+  const example = 'import sqlite3\n\ndef save(note):\n    conn = sqlite3.connect("notes.db")\n    conn.execute("INSERT INTO notes VALUES (?)", (note,))\n';
+
+  it("reports SQLite at the import line for the standard-library sqlite3 module", () => {
+    const [f, ...rest] = stores({ "app/notes.py": example });
+    expect(rest).toEqual([]);
+    expect(f).toMatchObject({ subject: "SQLite", detector: "data-store/sqlite", confidence: "high", claimType: "observed", attributes: { engine: "sqlite" } });
+    expect(f!.claim).toBe("The app uses SQLite.");
+    expect(f!.locations).toEqual([{ file: "app/notes.py", line: 1 }]);
+  });
+
+  it.each([
+    ["from sqlite3 import connect\n", 1],
+    ["import os\nimport sqlite3 as lite\n", 2],
+    ["import json, sqlite3\n", 1],
+    ["def open_db():\n    import sqlite3\n    return sqlite3.connect(':memory:')\n", 2],
+  ])("reads %j", (code, line) => {
+    expect(stores({ "app/db.py": code }).map((f) => `${f.subject}|${f.locations?.[0]?.line}`)).toEqual([`SQLite|${line}`]);
+  });
+
+  it("ignores sqlite3 in a docstring, a comment, a string or a test file", () => {
+    const s = stores({
+      "app/notes.py": '"""Notes storage. We could use sqlite3 here."""\n# import sqlite3\nBACKEND = "import sqlite3"\n',
+      "tests/test_notes.py": example,
+      "app/test_db.py": example,
+      "conftest.py": example,
+    });
+    expect(s).toEqual([]);
+  });
+
+  it("does not take a near-miss module for sqlite3", () => {
+    expect(stores({ "app/db.py": "import sqlite_utils\nimport pysqlite3_helpers\nfrom mysqlite3 import x\n" })).toEqual([]);
+  });
+
+  it("is one SQLite store alongside Django settings that name sqlite3, and drops SQLAlchemy's generic fact", () => {
+    const settings = 'DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": "db.sqlite3"}}\n';
+    const s = stores({ "site/settings.py": settings, "app/cache.py": "import sqlite3\n", "app/orm.py": "import sqlalchemy\n" });
+    expect(s.map((f) => `${f.subject}|${f.detector}`)).toEqual(["SQLite|data-store/sqlite"]);
+    expect(s[0]!.locations).toEqual([{ file: "app/cache.py", line: 1 }, { file: "site/settings.py", line: 1 }]);
+  });
+
+  it("keeps SQLAlchemy's generic fact next to a bare sqlite3 import in a script", () => {
+    const e = evidenceOf({
+      "requirements.txt": "sqlalchemy\npsycopg\n",
+      "app/db.py": 'import os\nfrom sqlalchemy import create_engine\n\nengine = create_engine(os.environ["DATABASE_URL"])\n',
+      "scripts/import_legacy.py": 'import sqlite3\n\n\ndef read_old(path):\n    return sqlite3.connect(path).execute("SELECT * FROM notes").fetchall()\n',
+    });
+    const s = e.facts.filter((f) => f.kind === "data_store" && f.claimType !== "not-found");
+    expect(s.map((f) => `${f.subject}|${f.detector}|${JSON.stringify(f.locations)}`)).toEqual([
+      'SQL database (SQLAlchemy)|data-store/sqlalchemy|[{"file":"app/db.py","line":2}]',
+      'SQLite|data-store/sqlite|[{"file":"scripts/import_legacy.py","line":1}]',
+    ]);
+    expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-retention-deletion", "UQ-sql-database-hosting", "UQ-sqlite-hosting"]);
   });
 });

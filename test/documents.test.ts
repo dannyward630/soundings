@@ -32,7 +32,7 @@ describe("the documents", () => {
     expect(isDocumentId("contract")).toBe(false);
   });
 
-  describe.each(["notes-saas", "express-pg", "static-site"])("for %s", (name) => {
+  describe.each(["notes-saas", "express-pg", "static-site", "fetch-ai"])("for %s", (name) => {
     const ev = evidence(name);
     for (const [label, answers] of [["without answers", emptyAnswers()], ["with answers", full]] as const) {
       it.each(DOCUMENTS.map((d) => d.id))(`%s passes the verifier with no issues, ${label}`, (id) => {
@@ -97,11 +97,39 @@ describe("the documents", () => {
     expect(md).not.toContain("## Providers and models");
   });
 
+  it("asks about a declared but unused AI SDK instead of saying no AI is used, in the AI-use statement and the subprocessor list", () => {
+    const ev = evidence("fetch-ai");
+    for (const id of ["ai-use", "subprocessors", "trust-page"] as const) {
+      const md = buildDocument(id, ev, emptyAnswers(), { locations: false }).markdown;
+      expect(md, id).not.toMatch(/No AI provider/);
+      expect(md, id).toContain("The project declares the package groq-sdk but no use of it was read. Which AI providers, if any, does it send data to?");
+    }
+    const sub = buildDocument("subprocessors", ev, emptyAnswers(), { locations: false }).markdown;
+    expect(sub).toMatch(/No database client or migrations from the supported list were found/);
+  });
+
   it("notes what the code shows that bears on risk in the DPIA, qualified as inferred", () => {
     const md = buildDocument("dpia", evidence("notes-saas"), emptyAnswers(), { locations: false }).markdown;
     expect(md).toContain("## 3. What the code shows that bears on risk");
     expect(md).toMatch(/request body is written to the logs.*inferred from the code, not confirmed/);
     expect(md).toContain("## 6. Sign-off");
+  });
+
+  it("gives a training answer from the reworded Ollama and LiteLLM data-use answers, not a gap (issue #53)", () => {
+    const ev = evidence("fastapi-rag");
+    const ollama = "The Ollama server runs on our own machine; prompts are not kept.";
+    const litellm = "Requests go only to OpenAI, with training turned off.";
+    const answers = setAnswer(setAnswer(emptyAnswers(), "UQ-ollama-data-use", ollama, NOW), "UQ-litellm-data-use", litellm, NOW);
+    const before = buildDocument("ai-use", ev, emptyAnswers(), { locations: false });
+    expect(before.needs.map((n) => n.key)).toEqual(expect.arrayContaining(["UQ-ollama-data-use", "UQ-litellm-data-use"]));
+    const doc = buildDocument("ai-use", ev, answers, { locations: false });
+    expect(doc.needs.map((n) => n.key)).not.toContain("UQ-ollama-data-use");
+    expect(doc.needs.map((n) => n.key)).not.toContain("UQ-litellm-data-use");
+    expect(doc.markdown).toMatch(/AI provider data use \(Ollama\): The Ollama server runs on our own machine; prompts are not kept \[\^A-\d{3}\]/);
+    expect(doc.markdown).toMatch(/AI provider data use \(LiteLLM\): Requests go only to OpenAI, with training turned off \[\^A-\d{3}\]/);
+    // The answer sentences themselves raise nothing in the verifier.
+    const issues = verifyText(doc.markdown, ev, answers).issues.filter((i) => /Ollama|LiteLLM/.test(i.sentence));
+    expect(issues).toEqual([]);
   });
 
   it("collects what every document still needs, without duplicates", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanupProjects, evidenceOf, factsOf, pkg, rand } from "./helpers.js";
+import { AI_PROVIDERS } from "../src/scanner/detectors/ai.js";
 
 cleanupProjects();
 
@@ -93,6 +94,153 @@ describe("AI providers", () => {
   it("does not call a server-side SDK use a browser exposure", () => {
     const e = evidenceOf({ "package.json": pkg(["openai"]), "app/api/x/route.ts": `import OpenAI from "openai";\nexport const c = new OpenAI();\n` });
     expect(e.facts.some((f) => f.kind === "client_side_exposure" && f.claimType === "observed")).toBe(false);
+  });
+
+  describe("claim wording", () => {
+    /** [subject, claim] of every AI provider fact and AI-SDK-in-browser fact, sorted by claim. */
+    const claimsOf = (files: Record<string, string>) =>
+      evidenceOf(files)
+        .facts.filter((f) => f.kind === "ai_provider" || f.detector === "client-exposure/ai-sdk-in-browser")
+        .map((f) => [f.subject, f.claim])
+        .sort((a, b) => a[1]!.localeCompare(b[1]!));
+
+    it("names the Vercel AI SDK once, not as the Vercel AI SDK SDK", () => {
+      const e = evidenceOf({
+        "package.json": pkg(["ai", "express"]),
+        "src/a.ts": `import { generateText } from "ai";\nexport const f = (p: string) => generateText({ model: "x" as never, prompt: p });\n`,
+      });
+      expect(e.facts.find((f) => f.detector === "ai-provider/vercel-ai-sdk")?.claim).toBe("The app uses the Vercel AI SDK from server code.");
+    });
+
+    it("names the Vercel AI SDK once in browser, unclear-location and browser-exposure claims", () => {
+      expect(
+        claimsOf({
+          "package.json": pkg(["ai", "react"]),
+          "components/Chat.tsx": `"use client";\nimport { generateText } from "ai";\nexport const t = generateText;\n`,
+          "components/Panel.tsx": `import { generateText } from "ai";\nexport const t = generateText;\n`,
+        }),
+      ).toEqual([
+        // The subject keeps its old wording: the fact ID is built from it, and this fix doesn't change IDs.
+        ["Vercel AI SDK SDK in browser code", "A browser component imports the Vercel AI SDK, which suggests a provider key may reach the browser."],
+        ["Vercel AI SDK", "The app uses the Vercel AI SDK."],
+        ["Vercel AI SDK", "The browser code imports the Vercel AI SDK."],
+      ]);
+    });
+
+    it("keeps the other providers' claims as they were", () => {
+      expect(claimsOf({ "package.json": pkg(["openai"]), "src/ai.ts": `import OpenAI from "openai";\nexport const c = new OpenAI();\n` })).toEqual([
+        ["OpenAI", "The app uses the OpenAI SDK from server code."],
+      ]);
+      expect(claimsOf({ "package.json": pkg(["@anthropic-ai/sdk", "react"]), "components/Chat.tsx": `"use client";\nimport Anthropic from "@anthropic-ai/sdk";\nexport const c = new Anthropic();\n` })).toEqual([
+        ["Anthropic SDK in browser code", "A browser component imports the Anthropic SDK, which suggests a provider key may reach the browser."],
+        ["Anthropic", "The browser code imports the Anthropic SDK."],
+      ]);
+      expect(claimsOf({ "package.json": pkg(["ollama", "react"]), "components/Chat.tsx": `"use client";\nimport ollama from "ollama";\nexport const c = ollama;\n` })).toEqual([
+        ["Ollama SDK in browser code", "A browser component imports the Ollama SDK, which suggests a provider key may reach the browser."],
+        ["Ollama", "The browser code imports the Ollama client library. The scan doesn't read where the Ollama server it talks to runs: it can be this machine or another one."],
+      ]);
+    });
+
+    it.each(AI_PROVIDERS.filter((p) => p.packages.length > 0).map((p) => [p.subject, p.packages[0]!]))(
+      "never repeats a word or leaves a double space in a %s claim",
+      (_subject, dep) => {
+        for (const [file, code] of [
+          ["src/server.ts", `import * as p from "${dep}";\nexport const c = p;\n`],
+          ["components/Chat.tsx", `"use client";\nimport * as p from "${dep}";\nexport const c = p;\n`],
+          ["components/Panel.tsx", `import * as p from "${dep}";\nexport const c = p;\n`],
+        ]) {
+          const claims = claimsOf({ "package.json": pkg([dep, "react"]), [file!]: code! }).map((c) => c[1]!);
+          expect(claims.length).toBeGreaterThan(0);
+          for (const claim of claims) {
+            expect(claim).not.toMatch(/\b(\w+) \1\b/i);
+            expect(claim).not.toMatch(/ {2}| [.,]/);
+          }
+        }
+      },
+    );
+  });
+});
+
+describe("LangChain.js provider packages", () => {
+  const cases: Array<[string, string, string]> = [
+    ["@langchain/openai", "OpenAI", "ChatOpenAI"],
+    ["@langchain/anthropic", "Anthropic", "ChatAnthropic"],
+    ["@langchain/google-genai", "Google AI", "ChatGoogleGenerativeAI"],
+    ["@langchain/mistralai", "Mistral", "ChatMistralAI"],
+    ["@langchain/cohere", "Cohere", "ChatCohere"],
+    ["@langchain/groq", "Groq", "ChatGroq"],
+    ["@langchain/aws", "AWS Bedrock", "ChatBedrockConverse"],
+  ];
+  it.each(cases)("reports %s as %s at its import line", (dep, subject, cls) => {
+    const e = evidenceOf({ "package.json": pkg([dep]), "src/ai.ts": `// the model\nimport { ${cls} } from "${dep}";\nexport const model = new ${cls}({});\n` });
+    const f = e.facts.filter((x) => x.kind === "ai_provider");
+    expect(f.map((x) => `${x.subject}|${x.detector}`)).toEqual([`${subject}|${subjectId(subject)}`]);
+    expect(f[0]?.locations).toEqual([{ file: "src/ai.ts", line: 2 }]);
+    expect(f[0]?.attributes.sdk).toBe(dep);
+  });
+
+  it("reports nothing for a LangChain package named in a comment, a string or a test file", () => {
+    const code = `import { ChatGroq } from "@langchain/groq";\nexport const m = new ChatGroq({});\n`;
+    const f = factsOf({
+      "package.json": pkg(["@langchain/groq", "@langchain/openai"]),
+      "src/options.ts": `// we dropped @langchain/openai\n/* import { ChatGroq } from "@langchain/groq"; */\nexport const CANDIDATES = ["@langchain/groq", "@langchain/openai"];\nexport const note = 'require("@langchain/groq")';\n`,
+      "src/ai.test.ts": code,
+      "test/model.ts": code,
+    });
+    expect(f.filter((x) => x.startsWith("ai_provider|") && !x.includes("none-found"))).toEqual([]);
+    expect(f.filter((x) => x.startsWith("data_flow"))).toEqual([]);
+  });
+
+  it("reports nothing for LangChain imports that name no provider", () => {
+    const f = factsOf({
+      "package.json": pkg(["@langchain/core", "langchain", "@langchain/community"]),
+      "src/chain.ts": `import { RunnableSequence } from "@langchain/core/runnables";\nimport { PromptTemplate } from "@langchain/core/prompts";\nimport { loadSummarizationChain } from "langchain/chains";\nimport { Chroma } from "@langchain/community/vectorstores/chroma";\nexport const parts = [RunnableSequence, PromptTemplate, loadSummarizationChain, Chroma];\n`,
+    });
+    expect(f.filter((x) => (x.startsWith("ai_provider|") && !x.includes("none-found")) || x.startsWith("data_flow"))).toEqual([]);
+  });
+
+  it("does not mistake packages whose names only start with a LangChain provider's", () => {
+    const f = factsOf({ "package.json": pkg(["@langchain/groq-extra"]), "src/a.ts": `import { x } from "@langchain/groq-extra";\nexport const z = x;\n` });
+    expect(f.filter((x) => x.startsWith("ai_provider|") && !x.includes("none-found"))).toEqual([]);
+  });
+
+  const flowOf = (dep: string, code: string) =>
+    evidenceOf({ "package.json": pkg([dep]), "src/ai.ts": code })
+      .facts.filter((f) => f.kind === "data_flow")
+      .map((f) => `${f.subject}|${f.confidence}|${f.locations?.[0]?.line}`);
+
+  it("traces request text into invoke and stream on a model built in the same file", () => {
+    const code = `import { ChatGroq } from "@langchain/groq";\nconst model = new ChatGroq({ model: "llama-3.3-70b-versatile" });\nexport async function POST(req: Request) {\n  const { text } = await req.json();\n  return Response.json(await model.invoke(\`Summarise: \${text}\`));\n}\n`;
+    expect(flowOf("@langchain/groq", code)).toEqual(["Groq|high|5"]);
+    expect(flowOf("@langchain/groq", code.replace("model.invoke(", "model.stream("))).toEqual(["Groq|high|5"]);
+  });
+
+  it("traces message arrays, a renamed import and a model built inside the function", () => {
+    const tuples = `import { ChatAnthropic } from "@langchain/anthropic";\nconst llm = new ChatAnthropic({});\nexport function ask(question: string) {\n  return llm.invoke([["system", "Be brief."], ["human", question]]);\n}\n`;
+    expect(flowOf("@langchain/anthropic", tuples)).toEqual(["Anthropic|high|4"]);
+    const renamed = `import { ChatOpenAI as Chat } from "@langchain/openai";\nimport { HumanMessage } from "@langchain/core/messages";\nexport async function ask(note: string) {\n  const chat = new Chat({ model: "gpt-4o-mini" });\n  return chat.invoke([new HumanMessage(note)]);\n}\n`;
+    expect(flowOf("@langchain/openai", renamed)).toEqual(["OpenAI|high|5"]);
+    const unclear = `import { ChatMistralAI } from "@langchain/mistralai";\nimport { load } from "./notes";\nconst m = new ChatMistralAI({});\nconst note = load();\nexport const r = m.invoke(note);\n`;
+    expect(flowOf("@langchain/mistralai", unclear)).toEqual(["Mistral|medium|5"]);
+    const property = `import { ChatCohere } from "@langchain/cohere";\nconst model = new ChatCohere({});\nexport async function POST(req: Request) {\n  const body = await req.json();\n  return model.invoke(body.text);\n}\n`;
+    expect(flowOf("@langchain/cohere", property)).toEqual(["Cohere|high|5"]);
+  });
+
+  it("does not trace invoke or stream that can't be tied to a provider's model built in the file", () => {
+    // A fixed prompt.
+    expect(flowOf("@langchain/groq", `import { ChatGroq } from "@langchain/groq";\nconst model = new ChatGroq({});\nexport const r = model.invoke("Say hello.");\n`)).toEqual([]);
+    // A chain built from a generic LangChain runnable.
+    expect(flowOf("@langchain/openai", `import { ChatOpenAI } from "@langchain/openai";\nimport { PromptTemplate } from "@langchain/core/prompts";\nconst prompt = PromptTemplate.fromTemplate("{topic}");\nexport function ask(topic: string) {\n  return prompt.pipe(new ChatOpenAI({})).invoke({ topic });\n}\n`)).toEqual([]);
+    // invoke on something else in a file that imports a LangChain provider.
+    expect(flowOf("@langchain/openai", `import { ChatOpenAI } from "@langchain/openai";\nimport { ipcRenderer } from "electron";\nexport const m = new ChatOpenAI({});\nexport function send(text: string) {\n  return ipcRenderer.invoke(text);\n}\n`)).toEqual([]);
+    // A class of the same name from the project's own module.
+    expect(flowOf("@langchain/groq", `import { ChatGroq } from "./fake";\nimport "@langchain/groq";\nconst model = new ChatGroq({});\nexport function ask(text: string) {\n  return model.invoke(text);\n}\n`)).toEqual([]);
+    // The model's name is re-bound before the call.
+    expect(flowOf("@langchain/groq", `import { ChatGroq } from "@langchain/groq";\nconst model = new ChatGroq({});\nexport function ask(model: { invoke(t: string): void }, text: string) {\n  return model.invoke(text);\n}\n`)).toEqual([]);
+    // The model's variable is assigned something else.
+    expect(flowOf("@langchain/openai", `import { ChatOpenAI } from "@langchain/openai";\nlet model = new ChatOpenAI({});\nexport function swap(other: { invoke(t: string): unknown }, text: string) {\n  model = other as never;\n  return model.invoke(text);\n}\n`)).toEqual([]);
+    // invoke on a groq-sdk client is not a LangChain model.
+    expect(flowOf("groq-sdk", `import Groq from "groq-sdk";\nconst g = new Groq();\nexport function ask(text: string) {\n  return g.invoke(text);\n}\n`)).toEqual([]);
   });
 });
 
@@ -371,6 +519,56 @@ describe("data flow to AI providers", () => {
         "server.ts": `${head}export function edit(req: { body: { image: string; instructions: string } }) {\n  return client\n    .images\n    .edit({ image: req.body.image, prompt: req.body.instructions });\n}\n`,
       });
       expect(f ? { confidence: f.confidence, line: f.locations[0]?.line } : undefined).toEqual({ confidence: "high", line: 4 });
+    });
+  });
+
+  // #57: a generic tail (`messages.create`) counts only on a receiver, so a project object named like an SDK namespace is not a model call.
+  describe("a call tail on its own, without a client", () => {
+    const flows = (files: Record<string, string>, deps = ["openai"]) => evidenceOf({ "package.json": pkg(deps), ...files }).facts.filter((f) => f.kind === "data_flow");
+
+    it("does not take a database call on a local messages object for a model call (the issue's reproduction)", () => {
+      const chat = `import OpenAI from "openai";\nimport { messages } from "./db";\n\nconst client = new OpenAI();\n\nexport async function save(userText: string) {\n  await messages.create({ content: userText });\n  return client.responses.create({ model: "gpt-4o-mini", input: "Say hi." });\n}\n`;
+      const db = `export const messages = {\n  create: async (row: { content: string }) => row,\n};\n`;
+      expect(flows({ "src/chat.ts": chat, "src/db.ts": db })).toEqual([]);
+    });
+
+    it("does not read any bare generic tail on a local object as a model call, whatever the argument", () => {
+      for (const call of [
+        `messages.create({ content: userText })`,
+        `messages.stream({ content: userText })`,
+        `responses.create({ input: userText })`,
+        `completions.create({ prompt: userText })`,
+        `embeddings.create({ input: userText })`,
+        `chat.complete({ messages: [{ role: "user", content: userText }] })`,
+        `chat.stream({ text: userText })`,
+        `generateContent({ contents: userText })`,
+        `messages["create"]({ content: userText })`,
+      ]) {
+        const local = `import OpenAI from "openai";\nimport { messages, responses, completions, embeddings, chat, generateContent } from "./store";\nexport const client = new OpenAI();\nexport function save(userText: string) {\n  return ${call};\n}\n`;
+        expect(flows({ "src/save.ts": local }), call).toEqual([]);
+      }
+    });
+
+    it("does not take a local chat.completions object for OpenAI's API", () => {
+      const local = `import OpenAI from "openai";\nexport const client = new OpenAI();\nconst chat = { completions: { create: (x: unknown) => x } };\nexport const save = (userText: string) => chat.completions.create({ messages: [{ role: "user", content: userText }] });\n`;
+      expect(flows({ "src/save.ts": local })).toEqual([]);
+    });
+
+    it("still flags the same calls on a client", () => {
+      const at = (file: string, deps: string[]) =>
+        evidenceOf({ "package.json": pkg(deps), "src/ai.ts": file })
+          .facts.filter((f) => f.kind === "data_flow")
+          .map((f) => `${f.subject}|${f.confidence}|${f.locations.map((l) => l.line).join(",")}`);
+      const anthropic = `import Anthropic from "@anthropic-ai/sdk";\nconst client = new Anthropic();\nexport function ask(userText: string) {\n  return client.messages.create({ model: "m", max_tokens: 10, messages: [{ role: "user", content: userText }] });\n}\n`;
+      expect(at(anthropic, ["@anthropic-ai/sdk"])).toEqual(["Anthropic|high|4"]);
+      const responses = `import OpenAI from "openai";\nconst client = new OpenAI();\nexport function ask(userText: string) {\n  return client.responses.create({ model: "m", input: userText });\n}\n`;
+      expect(at(responses, ["openai"])).toEqual(["OpenAI|high|4"]);
+      const completions = `import OpenAI from "openai";\nconst client = new OpenAI();\nexport function ask(userText: string) {\n  return client.chat.completions.create({ model: "m", messages: [{ role: "user", content: userText }] });\n}\n`;
+      expect(at(completions, ["openai"])).toEqual(["OpenAI|high|4"]);
+      const onThis = `import Anthropic from "@anthropic-ai/sdk";\nexport class Assistant {\n  private client = new Anthropic();\n  ask(userText: string) {\n    return this.client.messages.create({ model: "m", max_tokens: 10, messages: [{ role: "user", content: userText }] });\n  }\n}\n`;
+      expect(at(onThis, ["@anthropic-ai/sdk"])).toEqual(["Anthropic|high|5"]);
+      expect(at(responses.replace("client.responses.create(", 'client["responses"]["create"]('), ["openai"])).toEqual(["OpenAI|high|4"]);
+      expect(at(anthropic.replace("const client = new Anthropic();\n", 'import { getClient } from "./client";\n').replace("return client.", "return getClient()."), ["@anthropic-ai/sdk"])).toEqual(["Anthropic|high|4"]);
     });
   });
 
@@ -753,6 +951,18 @@ describe("ORMs: Prisma and Drizzle", () => {
     expect(f.map((x) => `${x.subject}|${x.detector}`)).toEqual(["PostgreSQL|data-store/postgres"]);
   });
 
+  it("keeps a high-confidence Drizzle fallback alongside a medium-confidence URL", () => {
+    const facts = stores({
+      "package.json": pkg(["drizzle-orm"]),
+      "src/db.ts": 'import { sql } from "drizzle-orm";\nexport const query = sql`select 1`;\n',
+      "docker-compose.yml": "url: postgres://app@db/app\n",
+    });
+    expect(facts.map((f) => [f.subject, f.detector, f.confidence])).toEqual(expect.arrayContaining([
+      ["SQL database (Drizzle)", "data-store/drizzle", "high"],
+      ["PostgreSQL", "data-store/connection-string", "medium"],
+    ]));
+  });
+
   it("reports Prisma and Drizzle on the same engine as one store, and different engines separately", () => {
     const same = stores({
       "package.json": pkg(["@prisma/client", "drizzle-orm"]),
@@ -768,6 +978,143 @@ describe("ORMs: Prisma and Drizzle", () => {
       "src/cache.ts": `import { sqliteTable } from "drizzle-orm/sqlite-core";\nexport const t = sqliteTable;\n`,
     });
     expect(different.map((x) => x.subject).sort()).toEqual(["PostgreSQL", "SQLite"]);
+  });
+});
+
+describe("SQLite, TypeORM, Knex and Sequelize", () => {
+  const stores = (files: Record<string, string>) => evidenceOf(files).facts.filter((f) => f.kind === "data_store" && f.claimType !== "not-found");
+  const summary = (files: Record<string, string>) => stores(files).map((f) => `${f.subject}|${f.detector}|${f.attributes.engine}|${f.confidence}`);
+
+  it.each([
+    ["better-sqlite3", `import Database from "better-sqlite3";\nexport const db = new Database("notes.db");\n`],
+    ["sqlite3", `const sqlite3 = require("sqlite3");\nexport const db = new sqlite3.Database("notes.db");\n`],
+    ["@libsql/client", `import { createClient } from "@libsql/client";\nexport const db = createClient({ url: "file:notes.db" });\n`],
+    ["@libsql/client", `const { createClient } = require("@libsql/client/web");\nmodule.exports = createClient;\n`],
+    ["better-sqlite3", `export const open = async () => new (await import("better-sqlite3")).default(":memory:");\n`],
+  ])("reports SQLite when %s is imported, at the import line", (dep, code) => {
+    const [f, ...rest] = stores({ "package.json": pkg([dep]), "src/db.ts": code });
+    expect(rest).toEqual([]);
+    expect(f).toMatchObject({ subject: "SQLite", detector: "data-store/sqlite", confidence: "high", claimType: "observed", attributes: { engine: "sqlite" } });
+    // The claim says only that SQLite is used, not what is kept in it.
+    expect(f!.claim).toBe("The app uses SQLite.");
+    expect(f!.locations).toEqual([{ file: "src/db.ts", line: 1 }]);
+  });
+
+  it.each([
+    ["typeorm", "TypeORM", "medium", `import { DataSource } from "typeorm";\nexport const ds = new DataSource({});\n`],
+    ["knex", "Knex", "high", `import knex from "knex";\nexport const db = knex({});\n`],
+    ["sequelize", "Sequelize", "high", `const { Sequelize } = require("sequelize");\nexport const db = new Sequelize();\n`],
+  ])("reports a generic SQL database when only %s is imported", (dep, name, confidence, code) => {
+    const [f, ...rest] = stores({ "package.json": pkg([dep]), "src/db.ts": code });
+    expect(rest).toEqual([]);
+    expect(f).toMatchObject({ subject: `SQL database (${name})`, detector: `data-store/${dep}`, confidence, attributes: { engine: "sql" } });
+    expect(f!.claim).toBe(`The app uses ${name}, but its imports don't show which database engine it connects to.`);
+    expect(f!.locations).toEqual([{ file: "src/db.ts", line: 1 }]);
+  });
+
+  it("does not read the engine from TypeORM's or Knex's connection options", () => {
+    // `type: "postgres"` and `client: "pg"` are strings in an options object: the engine is never guessed from them.
+    expect(
+      summary({
+        "package.json": pkg(["typeorm", "knex"]),
+        "src/db.ts": `import { DataSource } from "typeorm";\nimport knex from "knex";\nexport const ds = new DataSource({ type: "postgres" });\nexport const k = knex({ client: "pg" });\n`,
+      }),
+    ).toEqual(["SQL database (Knex)|data-store/knex|sql|high", "SQL database (TypeORM)|data-store/typeorm|sql|medium"]);
+  });
+
+  it.each([
+    ["typeorm", "pg", `import pg from "pg";\nexport const p = pg;\n`, "PostgreSQL|data-store/postgres|postgres|high"],
+    ["knex", "mysql2", `import mysql from "mysql2";\nexport const m = mysql;\n`, "MySQL|data-store/mysql|mysql|high"],
+  ])("reports only the specific engine when %s sits on %s", (orm, driver, driverCode, expected) => {
+    const s = summary({ "package.json": pkg([orm, driver]), "src/orm.ts": `import * as orm from "${orm}";\nexport const o = orm;\n`, "src/driver.ts": driverCode });
+    expect(s).toEqual([expected]);
+  });
+
+  // A bare SQLite import can be a local cache or a one-off script, so it doesn't show which engine an ORM uses.
+  it.each([
+    ["typeorm", "TypeORM", "medium"],
+    ["knex", "Knex", "high"],
+    ["sequelize", "Sequelize", "high"],
+  ])("keeps %s's generic fact next to a SQLite driver import", (orm, name, confidence) => {
+    const e = evidenceOf({
+      "package.json": pkg([orm, "sqlite3"]),
+      "src/orm.ts": `import * as orm from "${orm}";\nexport const o = orm;\n`,
+      "src/cache.ts": `import sqlite3 from "sqlite3";\nexport const s = sqlite3;\n`,
+    });
+    const s = e.facts.filter((f) => f.kind === "data_store" && f.claimType !== "not-found").map((f) => `${f.subject}|${f.detector}|${f.confidence}`);
+    expect(s).toEqual([`SQL database (${name})|data-store/${orm}|${confidence}`, "SQLite|data-store/sqlite|high"]);
+    expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-retention-deletion", "UQ-sql-database-hosting", "UQ-sqlite-hosting"]);
+  });
+
+  it("keeps Knex on pg next to a better-sqlite3 cache, with both hosting questions", () => {
+    const e = evidenceOf({
+      "package.json": pkg(["knex", "pg", "better-sqlite3"]),
+      "src/db.js": `const knex = require("knex");\nmodule.exports = knex({ client: "pg", connection: process.env.DATABASE_URL });\n`,
+      "src/cache.ts": `import Database from "better-sqlite3";\nexport const cache = new Database("cache.db");\n`,
+    });
+    const s = e.facts.filter((f) => f.kind === "data_store" && f.claimType !== "not-found");
+    expect(s.map((f) => `${f.subject}|${f.detector}`)).toEqual(["SQL database (Knex)|data-store/knex", "SQLite|data-store/sqlite"]);
+    expect(s.map((f) => f.locations)).toEqual([[{ file: "src/db.js", line: 1 }], [{ file: "src/cache.ts", line: 1 }]]);
+    expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-retention-deletion", "UQ-sql-database-hosting", "UQ-sqlite-hosting"]);
+  });
+
+  it("still drops a generic fact when an ORM itself names SQLite", () => {
+    // Drizzle's sqlite-core and Prisma's provider are the ORM saying which engine it runs on.
+    expect(
+      summary({
+        "package.json": pkg(["knex", "drizzle-orm", "better-sqlite3"]),
+        "src/q.ts": `import knex from "knex";\nexport const k = knex;\n`,
+        "db/schema.ts": `import { sqliteTable } from "drizzle-orm/sqlite-core";\nexport const t = sqliteTable;\n`,
+        "db/index.ts": `import Database from "better-sqlite3";\nexport const db = new Database("app.db");\n`,
+      }),
+    ).toEqual(["SQLite|data-store/sqlite|sqlite|high"]);
+    expect(
+      summary({
+        "package.json": pkg(["typeorm", "@prisma/client"]),
+        "src/t.ts": `import { DataSource } from "typeorm";\nexport const d = DataSource;\n`,
+        "src/p.ts": `import { PrismaClient } from "@prisma/client";\nexport const p = new PrismaClient();\n`,
+        "prisma/schema.prisma": `datasource db {\n  provider = "sqlite"\n  url = "file:dev.db"\n}\n`,
+      }).map((x) => x.split("|")[0]),
+    ).toEqual(["SQLite"]);
+  });
+
+  it("keeps one SQLite fact when Drizzle names SQLite and a SQLite driver is imported", () => {
+    const s = stores({
+      "package.json": pkg(["drizzle-orm", "better-sqlite3"]),
+      "db/schema.ts": `import { sqliteTable } from "drizzle-orm/sqlite-core";\nexport const t = sqliteTable;\n`,
+      "db/index.ts": `import Database from "better-sqlite3";\nexport const db = new Database("app.db");\n`,
+    });
+    expect(s.map((f) => `${f.subject}|${f.detector}`)).toEqual(["SQLite|data-store/sqlite"]);
+    expect(s[0]!.locations).toEqual([
+      { file: "db/index.ts", line: 1 },
+      { file: "db/schema.ts", line: 1 },
+    ]);
+  });
+
+  it("asks where the SQLite database is hosted, with the existing question", () => {
+    const u = evidenceOf({ "package.json": pkg(["better-sqlite3"]), "src/db.ts": `import Database from "better-sqlite3";\nexport const db = new Database("x.db");\n` }).unknowns;
+    expect(u.map((x) => x.id)).toEqual(["UQ-retention-deletion", "UQ-sqlite-hosting"]);
+    expect(u[1]!.question).toBe("Where is the SQLite database hosted, and by whom?");
+  });
+
+  it.each(["better-sqlite3", "sqlite3", "@libsql/client", "typeorm", "knex", "sequelize"])("ignores %s named in a comment, a string or a test file", (dep) => {
+    const code = `import x from "${dep}";\nexport const y = x;\n`;
+    const s = stores({
+      "package.json": pkg([dep]),
+      "src/db.ts": `// import x from "${dep}";\n/* require("${dep}") */\nexport const note = "we could use ${dep} here";\nexport const lazy = "import x from '${dep}'";\n`,
+      "src/db.test.ts": code,
+      "test/db.ts": code,
+      "__mocks__/db.ts": code,
+    });
+    expect(s).toEqual([]);
+  });
+
+  it("does not take a near-miss package for one of these", () => {
+    const s = stores({
+      "package.json": pkg(["sqlite", "knex-utils", "sequelize-typescript", "typeorm-naming-strategies"]),
+      "src/db.ts": `import { open } from "sqlite";\nimport k from "knex-utils";\nimport { Model } from "sequelize-typescript";\nimport n from "typeorm-naming-strategies";\nexport const x = [open, k, Model, n];\n`,
+    });
+    expect(s).toEqual([]);
   });
 });
 

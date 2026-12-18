@@ -1,7 +1,7 @@
 import type { FactDraft } from "../../evidence/build.js";
 import { walkAst } from "../../core/js.js";
 import type { Node } from "@babel/types";
-import { calls, chainOf, dynamicRoots, endsWith, firstStringProperty, lineOf, localBinding, namedImports, paramNames, requestVariables } from "../ast.js";
+import { boundNames, calls, chainOf, dynamicRoots, endsWith, firstStringProperty, lineOf, localBinding, namedImports, paramNames, requestVariables } from "../ast.js";
 import { importsModule, importsPy } from "../context.js";
 import { aiPayload, firstStringKwarg, withinModule } from "../python/parse.js";
 import type { Detector, JsFile, ScanContext } from "../types.js";
@@ -20,12 +20,16 @@ interface ProviderSpec {
   calls?: { js?: string[][]; py?: string[][] };
   /** Command classes whose constructor takes the prompt: `new ConverseCommand({ messages })`. */
   commands?: string[];
-  /** What the claim calls the package. Defaults to "SDK". */
+  /** What the claim calls the package. Defaults to "SDK"; empty when the subject already names it ("Vercel AI SDK"). */
   library?: string;
   /** A sentence added to the claim when the code alone can't say where the data goes. */
   caveat?: string;
   /** A question this provider raises besides its data-use one, linked to its facts. */
   question?: { key: string; topic: string; question: string; why: string };
+  /** The data-use question, when the default one (an account setting at the provider) doesn't fit. */
+  dataUse?: { question: string; why: string };
+  /** Where prompts go, as the data-flow claim says it. Defaults to "sent to <subject>". */
+  flowTo?: string;
 }
 
 const routerQuestion = (subject: string): ProviderSpec["question"] => ({
@@ -36,22 +40,22 @@ const routerQuestion = (subject: string): ProviderSpec["question"] => ({
 });
 
 export const AI_PROVIDERS: ProviderSpec[] = [
-  { id: "ai-provider/openai-sdk", subject: "OpenAI", packages: ["openai", "@ai-sdk/openai"], pyModules: ["openai", "langchain_openai"] },
-  { id: "ai-provider/anthropic-sdk", subject: "Anthropic", packages: ["@anthropic-ai/sdk", "@ai-sdk/anthropic"], pyModules: ["anthropic", "langchain_anthropic"] },
-  { id: "ai-provider/google-sdk", subject: "Google AI", packages: ["@google/generative-ai", "@google/genai", "@ai-sdk/google"], pyModules: ["google.generativeai", "google.genai", "langchain_google_genai", "vertexai"] },
-  { id: "ai-provider/mistral-sdk", subject: "Mistral", packages: ["@mistralai/mistralai", "@ai-sdk/mistral"], pyModules: ["mistralai", "langchain_mistralai"] },
+  { id: "ai-provider/openai-sdk", subject: "OpenAI", packages: ["openai", "@ai-sdk/openai", "@langchain/openai"], pyModules: ["openai", "langchain_openai"] },
+  { id: "ai-provider/anthropic-sdk", subject: "Anthropic", packages: ["@anthropic-ai/sdk", "@ai-sdk/anthropic", "@langchain/anthropic"], pyModules: ["anthropic", "langchain_anthropic"] },
+  { id: "ai-provider/google-sdk", subject: "Google AI", packages: ["@google/generative-ai", "@google/genai", "@ai-sdk/google", "@langchain/google-genai"], pyModules: ["google.generativeai", "google.genai", "langchain_google_genai", "vertexai"] },
+  { id: "ai-provider/mistral-sdk", subject: "Mistral", packages: ["@mistralai/mistralai", "@ai-sdk/mistral", "@langchain/mistralai"], pyModules: ["mistralai", "langchain_mistralai"] },
   {
     id: "ai-provider/cohere-sdk",
     subject: "Cohere",
-    packages: ["cohere-ai", "@ai-sdk/cohere"],
+    packages: ["cohere-ai", "@ai-sdk/cohere", "@langchain/cohere"],
     pyModules: ["cohere", "langchain_cohere"],
     calls: { js: [["chat"], ["chatStream"]], py: [["chat"], ["chat_stream"]] },
   },
-  { id: "ai-provider/groq-sdk", subject: "Groq", packages: ["groq-sdk", "@ai-sdk/groq"], pyModules: ["groq"] },
+  { id: "ai-provider/groq-sdk", subject: "Groq", packages: ["groq-sdk", "@ai-sdk/groq", "@langchain/groq"], pyModules: ["groq", "langchain_groq"] },
   {
     id: "ai-provider/bedrock-sdk",
     subject: "AWS Bedrock",
-    packages: ["@aws-sdk/client-bedrock-runtime", "@ai-sdk/amazon-bedrock"],
+    packages: ["@aws-sdk/client-bedrock-runtime", "@ai-sdk/amazon-bedrock", "@langchain/aws"],
     pyModules: ["langchain_aws"],
     commands: ["ConverseCommand", "ConverseStreamCommand"],
   },
@@ -70,6 +74,11 @@ export const AI_PROVIDERS: ProviderSpec[] = [
       question: "Where does the Ollama server that this code calls run (on the same machine, on a server you run, or at a hosting provider), and who operates it?",
       why: "The scan doesn't read the server's address, and an address alone doesn't show who runs the server.",
     },
+    // A server you may run yourself has no provider account, so the data-use question doesn't assume one.
+    dataUse: {
+      question: "Is anything this code sends to the Ollama server kept, logged or used to train models, by you or by whoever runs the server for you?",
+      why: "That depends on who runs the server and how it is set up, which the code doesn't show.",
+    },
   },
   {
     id: "ai-provider/litellm",
@@ -77,8 +86,15 @@ export const AI_PROVIDERS: ProviderSpec[] = [
     packages: [],
     pyModules: ["litellm"],
     calls: { py: [["completion"], ["acompletion"]] },
+    library: "library",
     caveat: "LiteLLM sends requests on to model vendors chosen by model name and configuration, which the scan doesn't identify.",
     question: routerQuestion("LiteLLM"),
+    // The library is the code path, not where the data goes, and it has no account of its own to configure.
+    flowTo: "the app sends to models through the LiteLLM library",
+    dataUse: {
+      question: "Do the model vendors that this code reaches through LiteLLM keep what it sends them or use it to train models?",
+      why: "That depends on each vendor's terms and settings, which the code doesn't show.",
+    },
   },
   {
     id: "ai-provider/openrouter",
@@ -89,8 +105,17 @@ export const AI_PROVIDERS: ProviderSpec[] = [
     caveat: "OpenRouter forwards requests to model vendors chosen by model name and its routing settings, which the scan doesn't identify.",
     question: routerQuestion("OpenRouter"),
   },
-  { id: "ai-provider/vercel-ai-sdk", subject: "Vercel AI SDK", packages: ["ai"], pyModules: [] },
+  { id: "ai-provider/vercel-ai-sdk", subject: "Vercel AI SDK", packages: ["ai"], pyModules: [], library: "" },
 ];
+
+/**
+ * Supported AI packages the product declares: dependency names in a package.json outside tests, specs and fixtures,
+ * which the provider detectors' own code reading leaves out too. Text elsewhere in a manifest, or in code, is not a declaration.
+ */
+export const declaredAiPackages = (ctx: ScanContext): string[] => [...new Set(AI_PROVIDERS.flatMap((p) => p.packages).filter((pkg) => ctx.hasProductDep(pkg)))];
+
+/** The subject followed by its library word ("OpenAI SDK"), or the subject alone when the word is empty. */
+export const libraryName = (spec: ProviderSpec, word = spec.library ?? "SDK") => (spec.library === "" || word === "" ? spec.subject : `${spec.subject} ${word}`);
 
 const withCaveat = (spec: ProviderSpec, claim: string) => (spec.caveat ? `${claim} ${spec.caveat}` : claim);
 
@@ -109,7 +134,7 @@ function runsOn(f: JsFile): "browser" | "server" | "unclear" {
 }
 
 function aiProviderDetector(spec: ProviderSpec): Detector {
-  const library = spec.library ?? "SDK";
+  const name = libraryName(spec);
   return {
     id: spec.id,
     skipReason: (ctx) => (ctx.hasDep(...spec.packages) || (spec.pyModules.length > 0 && ctx.hasPyImport(...spec.pyModules)) ? null : `no ${spec.subject} package in dependencies`),
@@ -122,7 +147,7 @@ function aiProviderDetector(spec: ProviderSpec): Detector {
           return {
             kind: "ai_provider",
             subject: spec.subject,
-            claim: withCaveat(spec, `The app uses the ${spec.subject} ${library} from server code.`),
+            claim: withCaveat(spec, `The app uses the ${name} from server code.`),
             attributes: { sdk: imp?.module ?? spec.pyModules[0]!, runsOn: "server", ...(model ? { model } : {}) },
             confidence: "high",
             detector: spec.id,
@@ -142,8 +167,8 @@ function aiProviderDetector(spec: ProviderSpec): Detector {
             claim: withCaveat(
               spec,
               where === "browser"
-                ? `The browser code imports the ${spec.subject} ${library}.`
-                : `The app uses the ${spec.subject} ${library}${where === "server" ? " from server code" : ""}.`,
+                ? `The browser code imports the ${name}.`
+                : `The app uses the ${name}${where === "server" ? " from server code" : ""}.`,
             ),
             attributes: { sdk: imp?.source ?? spec.packages[0]!, runsOn: where, ...(model ? { model } : {}) },
             confidence: "high",
@@ -156,30 +181,32 @@ function aiProviderDetector(spec: ProviderSpec): Detector {
   };
 }
 
-/** Calls that send a prompt or input to a model. */
+/**
+ * Calls that send a prompt or input to a model. Each counts only on a receiver (`client.messages.create(…)`,
+ * `this.client.images.generate(…)`): the SDK is always called through a client, so a bare `messages.create(…)`,
+ * `images.generate(…)` or `chat.completions.create(…)` is the project's own object, even in a file that imports an SDK.
+ * See `isAiCallChain`.
+ */
 const AI_CALL_TAILS: string[][] = [
   ["chat", "completions", "create"],
   ["chat", "completions", "stream"],
+  ["chat", "completions", "parse"],
   ["responses", "create"],
+  ["responses", "parse"],
   ["completions", "create"],
   ["embeddings", "create"],
   ["messages", "create"],
   ["messages", "stream"],
+  ["images", "generate"],
+  ["images", "edit"],
   ["generateContent"],
   ["generateContentStream"],
   ["chat", "complete"],
   ["chat", "stream"],
 ];
-/**
- * Calls whose method names (`parse`, `generate`, `edit`) are common in ordinary code, so they count
- * only on a receiver (`client.images.generate(…)`): a bare `images.generate(…)` is the project's own object.
- */
-const AI_CALL_TAILS_ON_CLIENT: string[][] = [
-  ["chat", "completions", "parse"],
-  ["responses", "parse"],
-  ["images", "generate"],
-  ["images", "edit"],
-];
+/** A chain ends in one of `AI_CALL_TAILS` with something before it, and is not itself a whole tail (`chat.completions.create`). */
+const isAiCallChain = (chain: string[]): boolean =>
+  AI_CALL_TAILS.some((t) => chain.length > t.length && endsWith(chain, t)) && !AI_CALL_TAILS.some((t) => chain.length === t.length && endsWith(chain, t));
 const AI_CALL_FUNCTIONS = new Set(["generateText", "streamText", "generateObject", "streamObject", "embed", "embedMany"]);
 /**
  * The module that exports `AI_CALL_FUNCTIONS`. A bare call counts only when its name is imported from it:
@@ -198,6 +225,41 @@ const POSITIONAL_PROMPT_TAILS: string[][] = [["generateContent"], ["generateCont
 const POSITIONAL_PROMPT_SDKS = { js: ["@google/generative-ai", "@google/genai"], py: ["google.generativeai", "google.genai"] };
 /** Argument shapes that can carry text: a fixed string has no roots, so it still gives nothing. */
 const POSITIONAL_PROMPT_TYPES = new Set(["Identifier", "TemplateLiteral", "BinaryExpression", "ArrayExpression"]);
+
+/**
+ * LangChain.js ships one package per provider (`@langchain/groq`), listed in that provider's `packages`. Generic
+ * LangChain modules (`@langchain/core`, `langchain`, `@langchain/community`) name no provider and are in no list.
+ */
+const isLangChainPackage = (pkg: string): boolean => pkg.startsWith("@langchain/");
+/** Methods on a LangChain model that send it input, read only on a model built in the same file. */
+const LANGCHAIN_SENDS = new Set(["invoke", "stream"]);
+
+/**
+ * Variables holding a model built in this file from a provider's LangChain package: `const model = new ChatGroq(…)`,
+ * where `ChatGroq` is imported by name from `@langchain/groq`. A name bound or assigned more than once in the file
+ * (another variable, a parameter, a function, a class, or `model = …`) is left out, since a call on it may not be that model.
+ */
+function langChainModels(f: JsFile, providers: ProviderSpec[]): Set<string> {
+  const modules = new Set(providers.flatMap((p) => p.packages.filter(isLangChainPackage)));
+  const out = new Set<string>();
+  if (modules.size === 0) return out;
+  const scope = sdkScope(f, modules);
+  const bindings = new Map<string, number>();
+  const bind = (name: string) => bindings.set(name, (bindings.get(name) ?? 0) + 1);
+  walkAst(f.ast, (n) => {
+    if (n.type === "VariableDeclarator") {
+      for (const name of boundNames(n.id)) bind(name);
+      const init = n.init;
+      if (n.id.type === "Identifier" && init?.type === "NewExpression" && init.callee.type === "Identifier" && scope(init.callee.name, init.callee) !== null) out.add(n.id.name);
+    } else if ((n.type === "FunctionDeclaration" || n.type === "ClassDeclaration") && n.id) bind(n.id.name);
+    else if (n.type === "CatchClause") for (const name of boundNames(n.param)) bind(name);
+    else if (n.type === "AssignmentExpression" && n.left.type === "Identifier") bind(n.left.name);
+    return undefined;
+  });
+  for (const name of paramNames(f.ast)) bind(name);
+  for (const name of out) if ((bindings.get(name) ?? 0) > 1) out.delete(name);
+  return out;
+}
 
 /**
  * What a bare name used at a node was imported as from `modules`, or null when it isn't imported from them or
@@ -228,14 +290,21 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
   const commandScope = sdkScope(f, new Set(providers.flatMap((p) => (p.commands ? p.packages : []))));
   let best: { confidence: "high" | "medium"; line?: number } | null = null;
   const positionalSdk = POSITIONAL_PROMPT_SDKS.js.some((m) => importsModule(f, m));
+  const models = langChainModels(f, providers);
 
-  const sends: Array<{ args: Node[]; line?: number; positional?: boolean }> = [];
+  // `positional`: a first argument of a shape that can carry text is the prompt. `input`: any first argument is.
+  const sends: Array<{ args: Node[]; line?: number; positional?: boolean; input?: boolean }> = [];
   for (const call of calls(f.ast)) {
     const isAiCall =
-      (call.chain !== null && AI_CALL_TAILS.some((t) => endsWith(call.chain, t))) ||
-      (call.chain !== null && AI_CALL_TAILS_ON_CLIENT.some((t) => call.chain!.length > t.length && endsWith(call.chain, t))) ||
+      (call.chain !== null && isAiCallChain(call.chain)) ||
       (call.chain !== null && call.chain.length === 1 && call.node.type === "CallExpression" && AI_CALL_FUNCTIONS.has(fnScope(call.chain[0]!, call.node.callee) ?? "")) ||
       (call.chain !== null && ownTails.some((t) => call.chain!.length > t.length && endsWith(call.chain, t)));
+    // `model.invoke(…)` on a LangChain model built in this file: its first argument is the input itself.
+    const langChainSend = call.chain !== null && call.chain.length === 2 && models.has(call.chain[0]!) && LANGCHAIN_SENDS.has(call.chain[1]!);
+    if (langChainSend && call.node.type === "CallExpression") {
+      sends.push({ args: call.node.arguments, ...(call.line ? { line: call.line } : {}), input: true });
+      continue;
+    }
     if (isAiCall && call.node.type === "CallExpression") {
       const positional = positionalSdk && call.chain!.length > 1 && POSITIONAL_PROMPT_TAILS.some((t) => endsWith(call.chain, t));
       sends.push({ args: call.node.arguments, ...(call.line ? { line: call.line } : {}), ...(positional ? { positional } : {}) });
@@ -256,7 +325,7 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
   for (const call of sends) {
     const roots = new Set<string>();
     const first = call.args[0];
-    if (call.positional && first && POSITIONAL_PROMPT_TYPES.has(first.type)) for (const r of dynamicRoots(first)) roots.add(r);
+    if (first && ((call.positional && POSITIONAL_PROMPT_TYPES.has(first.type)) || call.input)) for (const r of dynamicRoots(first)) roots.add(r);
     for (const arg of call.args) {
       walkAst(arg, (n) => {
         if (n.type === "ObjectProperty" && !n.computed) {
@@ -275,6 +344,14 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
   return best;
 }
 
+/** The data-flow claim: prompts "sent to" the provider, or the provider's own wording of where they go. */
+const flowClaim = (p: ProviderSpec, confidence: "high" | "medium") => {
+  const to = p.flowTo ?? `sent to ${p.subject}`;
+  return confidence === "high"
+    ? `Text taken from a request or function input is included in prompts ${to}.`
+    : `Variable content is included in prompts ${to}; its source isn't clear from the code.`;
+};
+
 const dataFlowDetector: Detector = {
   id: "data-flow/ai-request-payload",
   skipReason: (ctx: ScanContext) => (AI_PROVIDERS.some((p) => ctx.hasDep(...p.packages) || (p.pyModules.length > 0 && ctx.hasPyImport(...p.pyModules))) ? null : "no AI SDK in dependencies"),
@@ -292,10 +369,7 @@ const dataFlowDetector: Detector = {
         facts.push({
           kind: "data_flow",
           subject: p.subject,
-          claim:
-            payload.confidence === "high"
-              ? `Text taken from a request or function input is included in prompts sent to ${p.subject}.`
-              : `Variable content is included in prompts sent to ${p.subject}; its source isn't clear from the code.`,
+          claim: flowClaim(p, payload.confidence),
           attributes: { dataCategories: ["user-supplied content"], destination: p.subject, direction: "outbound" },
           confidence: payload.confidence,
           detector: "data-flow/ai-request-payload",
@@ -313,10 +387,7 @@ const dataFlowDetector: Detector = {
         facts.push({
           kind: "data_flow",
           subject: p.subject,
-          claim:
-            payload.confidence === "high"
-              ? `Text taken from a request or function input is included in prompts sent to ${p.subject}.`
-              : `Variable content is included in prompts sent to ${p.subject}; its source isn't clear from the code.`,
+          claim: flowClaim(p, payload.confidence),
           attributes: { dataCategories: ["user-supplied content"], destination: p.subject, direction: "outbound" },
           confidence: payload.confidence,
           detector: "data-flow/ai-request-payload",
