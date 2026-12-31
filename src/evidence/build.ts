@@ -18,6 +18,8 @@ import {
 export interface FactDraft {
   kind: FactKind;
   subject: string;
+  /** Previous subject used only for ID allocation when a wording correction must preserve citations. */
+  idSubject?: string;
   claim: string;
   claimType?: ClaimType;
   attributes?: Record<string, string | number | boolean | string[]>;
@@ -97,7 +99,7 @@ function canonicalAttributes(attrs: FactDraft["attributes"]): NonNullable<FactDr
   return out;
 }
 
-const factPre = (d: FactDraft) => `${d.kind}|${d.subject}|${d.detector}|${d.key ?? ""}`;
+const factPre = (d: FactDraft) => `${d.kind}|${d.idSubject ?? d.subject}|${d.detector}|${d.key ?? ""}`;
 
 export function buildEvidence(input: EvidenceInput): EvidenceFile {
   const facts = input.facts

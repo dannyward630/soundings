@@ -214,7 +214,8 @@ export function verifyText(source: string, evidence: EvidenceFile, answers: Answ
       if (!saysAbsent && allNotFound) add("error", "presence-from-not-found", b, 'States something is present, but the only cited fact is a "not found" result.');
       if (!saysAbsent) {
         for (const provider of unsupportedFlows(body, citedFacts)) {
-          add("error", "flow-not-in-source", b, `Says data is sent to ${provider}, but the cited facts only show that ${provider}'s SDK is used, not that data flows to it.`);
+          const sdk = provider.endsWith(" SDK") ? `the ${provider}` : `${provider}'s SDK`;
+          add("error", "flow-not-in-source", b, `Says data is sent to ${provider}, but the cited facts only show that ${sdk} is used, not that data flows to it.`);
         }
       }
     }

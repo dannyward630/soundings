@@ -109,6 +109,18 @@ describe("each kind of bad output is rejected", () => {
       expect(r.ok).toBe(false);
     });
 
+    it("names the Vercel AI SDK once while rejecting an unsupported flow", () => {
+      const ev = evidenceOf({
+        "package.json": pkg(["ai"]),
+        "app/api/chat/route.ts": 'import { streamText } from "ai";\nexport const t = streamText;\n',
+      });
+      const id = idOf(ev, (f) => f.kind === "ai_provider" && f.subject === "Vercel AI SDK");
+      const result = verifyText(`${DRAFT_NOTICE}\n\nUser prompts are sent to Vercel AI SDK [${id}].`, ev, emptyAnswers());
+      expect(result.ok).toBe(false);
+      expect(result.issues.map((i) => i.code)).toEqual(["flow-not-in-source"]);
+      expect(result.issues[0]!.message).toContain("only show that the Vercel AI SDK is used");
+    });
+
     it("catches the other sent-to wordings", () => {
       for (const s of [
         "User questions are sent to Anthropic",

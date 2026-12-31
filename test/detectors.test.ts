@@ -120,11 +120,18 @@ describe("AI providers", () => {
           "components/Panel.tsx": `import { generateText } from "ai";\nexport const t = generateText;\n`,
         }),
       ).toEqual([
-        // The subject keeps its old wording: the fact ID is built from it, and this fix doesn't change IDs.
-        ["Vercel AI SDK SDK in browser code", "A browser component imports the Vercel AI SDK, which suggests a provider key may reach the browser."],
+        ["Vercel AI SDK in browser code", "A browser component imports the Vercel AI SDK, which suggests a provider key may reach the browser."],
         ["Vercel AI SDK", "The app uses the Vercel AI SDK."],
         ["Vercel AI SDK", "The browser code imports the Vercel AI SDK."],
       ]);
+    });
+
+    it("preserves existing citations when correcting the Vercel browser subject", () => {
+      const ev = evidenceOf({
+        "package.json": pkg(["ai", "react"]),
+        "components/Chat.tsx": `"use client";\nimport { generateText } from "ai";\n`,
+      });
+      expect(ev.facts.find((f) => f.detector === "client-exposure/ai-sdk-in-browser")?.id).toBe("EV-35dc2309");
     });
 
     it("keeps the other providers' claims as they were", () => {

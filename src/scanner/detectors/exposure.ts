@@ -59,8 +59,9 @@ const aiSdkInBrowser: Detector = {
       return [
         {
           kind: "client_side_exposure",
-          // The subject stays "<provider> SDK in browser code" for every provider: fact IDs are built from it.
-          subject: `${spec.subject} SDK in browser code`,
+          subject: `${libraryName(spec, "SDK")} in browser code`,
+          // Existing Vercel citations used the doubled SDK suffix.
+          idSubject: `${spec.subject} SDK in browser code`,
           claim: `A browser component imports the ${libraryName(spec, "SDK")}, which suggests a provider key may reach the browser.`,
           attributes: { sdk: spec.packages[0]! },
           confidence: "medium",
