@@ -363,7 +363,7 @@ const DJANGO_UNREAD = "The project uses Django's database layer (models or migra
 /**
  * The database engine a Django project's settings name. Read from `DATABASES` dict literals in
  * product code (test settings are left out), so comments and docstrings never count. When no
- * engine can be read, Django models or migrations still show a SQL database, at medium confidence.
+ * engine can be read, a DATABASES assignment, models or migrations still show a SQL database, at medium confidence.
  */
 const django: Detector = {
   id: "data-store/django",
@@ -399,12 +399,15 @@ const django: Detector = {
     // A migration imports `models` too; it is counted as a migration, not as a models file.
     const models = ctx.py.filter((f) => importsPy(f, "django.db.models") && !/(?:^|\/)migrations\//.test(f.file));
     const migrations = ctx.py.filter((f) => DJANGO_MIGRATION.test(f.file) && importsPy(f, "django.db"));
-    if (models.length === 0 && migrations.length === 0) return [];
+    const settingsOnly = models.length === 0 && migrations.length === 0;
+    if (settingsOnly && settings.length === 0) return [];
     return [
       {
         kind: "data_store",
         subject: "SQL database (Django)",
-        claim: DJANGO_UNREAD,
+        claim: settingsOnly
+          ? "The project's Django settings assign DATABASES, but the scan could not tell which database engine they name."
+          : DJANGO_UNREAD,
         attributes: { engine: "sql" },
         confidence: "medium",
         detector: "data-store/django",

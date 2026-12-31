@@ -290,6 +290,29 @@ describe("django databases", () => {
   const migration = "from django.db import migrations, models\n\n\nclass Migration(migrations.Migration):\n    operations = [migrations.CreateModel(name='Note', fields=[])]\n";
   const stores = (files: Record<string, string>) => evidenceOf(files).facts.filter((f) => f.kind === "data_store");
 
+  it("cites the settings assignment alone when the engine is unreadable", () => {
+    const files = {
+      "blog/settings.py": 'import dj_database_url\n\nDATABASES = {"default": dj_database_url.config(conn_max_age=600)}\n',
+      "blog/tests.py": settings('"django.db.backends.sqlite3"'),
+      "blog/local.py": '"""DATABASES = {}"""\n# DATABASES = {}\nEXAMPLE = "DATABASES = {}"\n',
+    };
+    const facts = stores(files);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({
+      detector: "data-store/django",
+      subject: "SQL database (Django)",
+      confidence: "medium",
+      locations: [{ file: "blog/settings.py", line: 3 }],
+      claim: "The project's Django settings assign DATABASES, but the scan could not tell which database engine they name.",
+    });
+    expect(stores({ "blog/local.py": files["blog/local.py"] }).map((f) => f.detector)).toEqual(["data-store/none-found"]);
+  });
+
+  it("keeps the specific engine when settings alone name it", () => {
+    const facts = stores({ "blog/settings.py": settings('"django.db.backends.mysql"') });
+    expect(facts.map((f) => [f.subject, f.confidence])).toEqual([["MySQL", "high"]]);
+  });
+
   it.each([
     ['"django.db.backends.postgresql"', "PostgreSQL", "postgresql"],
     ["'django.db.backends.postgresql_psycopg2'", "PostgreSQL", "postgresql"],

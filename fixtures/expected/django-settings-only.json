@@ -1,0 +1,19 @@
+{
+  "fixture": "django-settings-only",
+  "project": { "languages": ["python"], "frameworks": [] },
+  "facts": [
+    { "kind": "data_store", "subject": "SQL database (Django)", "detector": "data-store/django", "key": "blog/settings.py", "files": ["blog/settings.py"], "confidence": "medium" },
+    { "kind": "ai_provider", "subject": "No AI provider found", "detector": "ai-provider/none-found", "key": "project", "files": ["blog/settings.py"], "confidence": "medium" },
+    { "kind": "auth", "subject": "No sign-in found", "detector": "auth/none-found", "key": "project", "files": ["blog/settings.py"], "confidence": "medium" },
+    { "kind": "secret_handling", "subject": "Hard-coded keys", "detector": "secrets/hardcoded-patterns", "key": "project", "files": ["blog/settings.py"], "confidence": "medium" },
+    { "kind": "logging", "subject": "Request-body logging", "detector": "logging/request-body", "key": "project", "files": ["blog/settings.py"], "confidence": "medium" },
+    { "kind": "client_side_exposure", "subject": "Browser-exposed secrets", "detector": "client-exposure/public-secret-name", "key": "project", "files": ["blog/settings.py"], "confidence": "medium" }
+  ],
+  "unknowns": ["sql-database-hosting", "retention-deletion"],
+  "decoys": [
+    { "kind": "data_store", "subject": "MySQL", "file": "blog/local.py", "contains": "django.db.backends.mysql", "why": "The example assignment is in a docstring." },
+    { "kind": "data_store", "subject": "Oracle", "file": "blog/local.py", "contains": "# DATABASES", "why": "The assignment is commented out." },
+    { "kind": "data_store", "subject": "SQLite", "file": "blog/tests.py", "contains": "django.db.backends.sqlite3", "why": "Test settings next to settings.py describe tests only." },
+    { "kind": "data_store", "subject": "No database found", "file": "blog/settings.py", "contains": "dj_database_url.config", "why": "The assignment is real even though the engine is unknown." }
+  ]
+}
