@@ -279,7 +279,7 @@ const drizzle: Detector = {
 };
 
 /** Django's own database backends, by module path: `ENGINE` names one of these. */
-const DJANGO_ENGINES: Record<string, { subject: string; engine: string }> = {
+export const DJANGO_ENGINES: Record<string, { subject: string; engine: string }> = {
   "django.db.backends.postgresql": ENGINES.postgresql!,
   "django.db.backends.postgresql_psycopg2": ENGINES.postgresql!,
   "django.contrib.gis.db.backends.postgis": ENGINES.postgresql!,

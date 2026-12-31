@@ -240,6 +240,20 @@ describe("each kind of bad output is rejected", () => {
     expect(codes(`The app stores data in PostgreSQL [${postgres}].`, hono)).toEqual([]);
   });
 
+  it("requires Oracle claims to cite an Oracle store, even when another engine is documented", () => {
+    const sqlite = evidence("express-pg");
+    const other = idOf(sqlite, (f) => f.subject === "SQLite" && f.kind === "data_store");
+    expect(codes(`The app stores data in Oracle [${other}].`, sqlite)).toContain("entity-not-in-source");
+    expect(codes(`The app uses TypeORM with Oracle [${other}].`, sqlite)).toContain("entity-not-in-source");
+
+    const django = evidenceOf({
+      "requirements.txt": "Django==5.0\n",
+      "app/settings.py": 'DATABASES = {"default": {"ENGINE": "django.db.backends.oracle"}}\n',
+    });
+    const oracle = idOf(django, (f) => f.subject === "Oracle" && f.kind === "data_store");
+    expect(codes(`The app stores data in Oracle [${oracle}].`, django)).toEqual([]);
+  });
+
   it("a number the source doesn't contain", () => {
     expect(codes("Logs are kept for 30 days [A-002].")).toContain("number-not-in-source");
     expect(codes("Logs are kept for 90 days [A-002].")).toEqual([]);
