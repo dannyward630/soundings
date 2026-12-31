@@ -561,6 +561,9 @@ describe("data flow to AI providers", () => {
           .map((f) => `${f.subject}|${f.confidence}|${f.locations.map((l) => l.line).join(",")}`);
       const anthropic = `import Anthropic from "@anthropic-ai/sdk";\nconst client = new Anthropic();\nexport function ask(userText: string) {\n  return client.messages.create({ model: "m", max_tokens: 10, messages: [{ role: "user", content: userText }] });\n}\n`;
       expect(at(anthropic, ["@anthropic-ai/sdk"])).toEqual(["Anthropic|high|4"]);
+      for (const method of ["client?.messages.create", "client.messages?.create", "client.messages.create?."]) {
+        expect(at(anthropic.replace("client.messages.create", method), ["@anthropic-ai/sdk"])).toEqual(["Anthropic|high|4"]);
+      }
       const responses = `import OpenAI from "openai";\nconst client = new OpenAI();\nexport function ask(userText: string) {\n  return client.responses.create({ model: "m", input: userText });\n}\n`;
       expect(at(responses, ["openai"])).toEqual(["OpenAI|high|4"]);
       const completions = `import OpenAI from "openai";\nconst client = new OpenAI();\nexport function ask(userText: string) {\n  return client.chat.completions.create({ model: "m", messages: [{ role: "user", content: userText }] });\n}\n`;

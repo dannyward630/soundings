@@ -295,17 +295,18 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
   // `positional`: a first argument of a shape that can carry text is the prompt. `input`: any first argument is.
   const sends: Array<{ args: Node[]; line?: number; positional?: boolean; input?: boolean }> = [];
   for (const call of calls(f.ast)) {
+    if (call.node.type !== "CallExpression" && call.node.type !== "OptionalCallExpression") continue;
     const isAiCall =
       (call.chain !== null && isAiCallChain(call.chain)) ||
-      (call.chain !== null && call.chain.length === 1 && call.node.type === "CallExpression" && AI_CALL_FUNCTIONS.has(fnScope(call.chain[0]!, call.node.callee) ?? "")) ||
+      (call.chain !== null && call.chain.length === 1 && AI_CALL_FUNCTIONS.has(fnScope(call.chain[0]!, call.node.callee) ?? "")) ||
       (call.chain !== null && ownTails.some((t) => call.chain!.length > t.length && endsWith(call.chain, t)));
     // `model.invoke(…)` on a LangChain model built in this file: its first argument is the input itself.
     const langChainSend = call.chain !== null && call.chain.length === 2 && models.has(call.chain[0]!) && LANGCHAIN_SENDS.has(call.chain[1]!);
-    if (langChainSend && call.node.type === "CallExpression") {
+    if (langChainSend) {
       sends.push({ args: call.node.arguments, ...(call.line ? { line: call.line } : {}), input: true });
       continue;
     }
-    if (isAiCall && call.node.type === "CallExpression") {
+    if (isAiCall) {
       const positional = positionalSdk && call.chain!.length > 1 && POSITIONAL_PROMPT_TAILS.some((t) => endsWith(call.chain, t));
       sends.push({ args: call.node.arguments, ...(call.line ? { line: call.line } : {}), ...(positional ? { positional } : {}) });
     }
