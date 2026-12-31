@@ -565,6 +565,12 @@ describe("data flow to AI providers", () => {
       expect(at(responses, ["openai"])).toEqual(["OpenAI|high|4"]);
       const completions = `import OpenAI from "openai";\nconst client = new OpenAI();\nexport function ask(userText: string) {\n  return client.chat.completions.create({ model: "m", messages: [{ role: "user", content: userText }] });\n}\n`;
       expect(at(completions, ["openai"])).toEqual(["OpenAI|high|4"]);
+      const inline = `import OpenAI from "openai";
+export function vec(text: string) {
+  return new OpenAI().embeddings.create({ model: "e", input: text });
+}`;
+      expect(at(inline, ["openai"])).toEqual(["OpenAI|high|3"]);
+      expect(at(inline.replace("new OpenAI().", ""), ["openai"])).toEqual([]);
       const onThis = `import Anthropic from "@anthropic-ai/sdk";\nexport class Assistant {\n  private client = new Anthropic();\n  ask(userText: string) {\n    return this.client.messages.create({ model: "m", max_tokens: 10, messages: [{ role: "user", content: userText }] });\n  }\n}\n`;
       expect(at(onThis, ["@anthropic-ai/sdk"])).toEqual(["Anthropic|high|5"]);
       expect(at(responses.replace("client.responses.create(", 'client["responses"]["create"]('), ["openai"])).toEqual(["OpenAI|high|4"]);

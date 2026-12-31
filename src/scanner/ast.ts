@@ -11,6 +11,9 @@ export function chainOf(n: Node): string[] | null {
   switch (n.type) {
     case "Identifier":
       return [n.name];
+    case "NewExpression":
+      // An inline instance is a receiver, distinct from the constructor itself.
+      return ["new()"];
     case "ThisExpression":
       return ["this"];
     case "AwaitExpression":
