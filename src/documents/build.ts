@@ -120,7 +120,8 @@ function serviceRows(ctx: AnswerCtx): string[][] {
       const a = ctx.answer("profile.ai-processing-region");
       if (a) location = `${a.value.replace(/[|\[\]]/g, " ").replace(/\s+/g, " ").trim()} [${a.id}]`;
     }
-    rows.push([cite(subject), cite(purpose), data, location]);
+    const inferred = facts.every((f) => f.claimType === "observed" && f.confidence === "medium");
+    rows.push([cite(inferred ? `${subject} (inferred from the code)` : subject), cite(purpose), data, location]);
   }
   return rows.sort((a, b) => a[0]!.localeCompare(b[0]!));
 }

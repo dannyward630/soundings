@@ -8,6 +8,9 @@ import { emptyAnswers, setAnswer } from "../src/questions/answers-file.js";
 import { DRAFT_NOTICE } from "../src/export/notice.js";
 import { extractRefs } from "../src/evidence/refs.js";
 import type { AnswersFile } from "../src/evidence/schema.js";
+import { cleanupProjects, evidenceOf, pkg } from "./helpers.js";
+
+cleanupProjects();
 
 const FIX = resolve(__dirname, "../fixtures/apps");
 const NOW = new Date("2026-11-11T11:30:00Z");
@@ -41,6 +44,19 @@ describe("the documents", () => {
         expect(report.issues).toEqual([]);
         expect(report.noticePresent).toBe(true);
       });
+    }
+  });
+
+  it.each(["@prisma/client", "typeorm"])("qualifies the inferred SQL store for %s in every service table", (module) => {
+    const ev = evidenceOf({ "package.json": pkg([module]), "src/db.ts": `import * as db from "${module}";` });
+    const store = ev.facts.find((f) => f.kind === "data_store");
+    expect(store?.confidence).toBe("medium");
+    for (const { id } of DOCUMENTS) {
+      const { markdown } = buildDocument(id, ev, emptyAnswers(), { locations: true });
+      expect(verifyText(markdown, ev, emptyAnswers()).issues).toEqual([]);
+      if (id === "subprocessors" || id === "trust-page") {
+        expect(markdown).toContain(`${store!.subject} (inferred from the code) [^${store!.id}]`);
+      }
     }
   });
 
