@@ -254,6 +254,39 @@ describe("each kind of bad output is rejected", () => {
     expect(codes(`The system does not use any AI provider [${openai}].`)).toContain("absence-contradicts-source");
   });
 
+  describe("observed facts with caveats (recorded bad outputs, #71)", () => {
+    const chat = evidenceOf({
+      "package.json": pkg(["@anthropic-ai/sdk"]),
+      "src/chat.ts": [
+        'import Anthropic from "@anthropic-ai/sdk";',
+        "const client = new Anthropic();",
+        "const history: string[] = [];",
+        "export async function reply() {",
+        '  const last = history.join("\\n");',
+        '  return client.messages.create({ model: "claude-haiku-4-5", max_tokens: 200, messages: [{ role: "user", content: last }] });',
+        "}",
+      ].join("\n"),
+    });
+    const flow = idOf(chat, (f) => f.detector === "data-flow/ai-request-payload");
+    const store = evidenceOf({
+      "package.json": pkg(["@supabase/supabase-js"]),
+      "store.ts": 'import { createClient } from "@supabase/supabase-js";',
+    });
+    const db = idOf(store, (f) => f.detector === "data-store/supabase");
+
+    it.each([
+      "Chat history is never sent to an AI provider (inferred from the code)",
+      "Chat history appears never to be sent to Anthropic",
+    ])("rejects %s", (sentence) => {
+      expect(codes(`${sentence} [${flow}].`, chat)).toEqual(["absence-contradicts-source"]);
+    });
+
+    it("rejects a storage denial despite the migration caveat", () => {
+      expect(codes(`Plan data appears not to be stored in Supabase [${db}].`, store)).toEqual(["absence-contradicts-source"]);
+    });
+  });
+
+
   it("saying something is present when the only cited fact is a 'not found' result", () => {
     expect(codes(`The system uses an AI provider [${noneFound}].`, staticEv)).toContain("presence-from-not-found");
     expect(codes(`No AI provider was found in the project [${noneFound}].`, staticEv)).toEqual([]);
@@ -312,6 +345,13 @@ describe("saying data stays local when the cited fact says the scan doesn't know
     expect(ollamaOnly.facts.filter((f) => f.kind === "ai_provider").map((f) => f.subject)).toEqual(["Ollama"]);
     expect(ollamaOnly.facts.find((f) => f.id === ollama)!.claim).toContain("The scan doesn't read where the Ollama server it talks to runs");
     expect(ollamaOnly.unknowns.map((u) => u.id)).toContain("UQ-ollama-server-location");
+  });
+
+  it("still catches a separate denial alongside a locality claim", () => {
+    expect(codes(`The app never uses Ollama and question text never leaves the machine [${ollama}].`, ollamaOnly)).toEqual([
+      "absence-contradicts-source",
+      "locality-not-in-source",
+    ]);
   });
 
   it("fails the recorded sentence with locality-not-in-source", () => {

@@ -205,10 +205,13 @@ export function verifyText(source: string, evidence: EvidenceFile, answers: Answ
 
     // 3. Presence and absence must agree with the cited facts.
     const citedFacts = cited.map((r) => facts.get(r.id)).filter((f): f is NonNullable<typeof f> => Boolean(f));
+    const unplaced = citedFacts.find((f) => LOCATION_UNKNOWN.test(f.claim));
     if (citedFacts.length > 0 && cited.every((r) => r.kind === "EV")) {
       const bodyForAbsence = body.replace(new RegExp(NOT_YET_PROVIDED, "gi"), " ").replace(/\(inferred[^)]*\)/gi, " ").replace(/\bnot confirmed\b/gi, " ");
-      const saysAbsent = ABSENCE.test(bodyForAbsence);
-      const allObserved = citedFacts.every((f) => f.claimType === "observed" && !ABSENCE.test(f.claim));
+      // "Never leaves" describes locality (step 4), not the absence of the provider.
+      // Keep checking any separate denial in the same sentence.
+      const saysAbsent = ABSENCE.test(unplaced ? bodyForAbsence.replace(new RegExp(LOCALITY, "gi"), " ") : bodyForAbsence);
+      const allObserved = citedFacts.every((f) => f.claimType === "observed");
       const allNotFound = citedFacts.every((f) => f.claimType === "not-found");
       if (saysAbsent && allObserved) add("error", "absence-contradicts-source", b, "Says something is absent or not done, but the cited fact shows it is present.");
       if (!saysAbsent && allNotFound) add("error", "presence-from-not-found", b, 'States something is present, but the only cited fact is a "not found" result.');
@@ -221,7 +224,6 @@ export function verifyText(source: string, evidence: EvidenceFile, answers: Answ
 
     // 4. Saying data stays local needs the user's answer when a cited fact says the scan doesn't know where it runs.
     const locality = body.match(LOCALITY);
-    const unplaced = citedFacts.find((f) => LOCATION_UNKNOWN.test(f.claim));
     if (locality && unplaced && !citesUser) {
       const asked = evidence.unknowns.find((u) => u.relatedFacts.includes(unplaced.id) && /\bwhere\b/i.test(u.question));
       add("error", "locality-not-in-source", b, `Says data stays local or on your own systems ("${locality[0]}"), but the cited fact says the scan doesn't read where ${unplaced.subject} runs. Cite your answer about where it runs${asked ? ` (${asked.id})` : ""}.`);
