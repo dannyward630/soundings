@@ -4,6 +4,7 @@ import { stringBody, isFString, type Tok } from "../python/tokenize.js";
 import type { Detector, PyFile } from "../types.js";
 
 const SUPABASE_SQL = /(^|\/)supabase\/(migrations\/.+|schema)\.sql$/;
+const isProductMigration = (file: string): boolean => SUPABASE_SQL.test(file) && isProductFile(file);
 
 /** Removes SQL comments so a commented-out statement isn't counted. */
 const stripSqlComments = (sql: string) => sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n]*/g, " ");
@@ -18,9 +19,9 @@ function tableName(raw: string): string | null {
 const supabase: Detector = {
   id: "data-store/supabase",
   skipReason: (ctx) =>
-    ctx.hasDepPrefix("@supabase/") || ctx.hasPyImport("supabase") || ctx.project.files.some((f) => SUPABASE_SQL.test(f)) ? null : "no Supabase package or migrations found",
+    ctx.hasDepPrefix("@supabase/") || ctx.hasPyImport("supabase") || ctx.project.files.some(isProductMigration) ? null : "no Supabase package or migrations found",
   run: (ctx) => {
-    const sqlFiles = ctx.project.files.filter((f) => SUPABASE_SQL.test(f)).sort();
+    const sqlFiles = ctx.project.files.filter(isProductMigration).sort();
     const created = new Map<string, { file: string; line: number }>();
     const secured = new Set<string>();
 
@@ -433,7 +434,7 @@ const connectionString: Detector = {
   run: (ctx) => {
     const facts: FactDraft[] = [];
     for (const file of ctx.project.files) {
-      if (!CONNECTION_FILE.test(file) || /(?:^|\/)(?:package-lock\.json|[^/]*\.lock)$/.test(file)) continue;
+      if (!isProductFile(file) || !CONNECTION_FILE.test(file) || /(?:^|\/)(?:package-lock\.json|[^/]*\.lock)$/.test(file)) continue;
       const text = ctx.project.read(file);
       if (text === null) continue;
       const seen = new Set<string>();

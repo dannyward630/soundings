@@ -25,7 +25,7 @@ export function projectInfo(ctx: ScanContext, root: string): { name: string; lan
     const hit = LANGUAGE_BY_EXT.find(([re]) => re.test(file));
     if (hit) languages.add(hit[1]);
   }
-  const frameworks = FRAMEWORKS.filter(([dep]) => ctx.hasDep(dep)).map(([, name]) => name);
+  const frameworks = FRAMEWORKS.filter(([dep]) => ctx.hasProductDep(dep)).map(([, name]) => name);
   for (const name of ["fastapi", "flask", "django"]) {
     if (ctx.hasPyImport(name) && !frameworks.includes(name)) frameworks.push(name);
   }

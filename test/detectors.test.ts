@@ -711,6 +711,17 @@ describe("authentication", () => {
 });
 
 describe("data stores", () => {
+  it.each(["fixtures/apps/x", "tests", "spec"])("ignores stores and frameworks under %s", (dir) => {
+    const evidence = evidenceOf({
+      "package.json": pkg(["express"]),
+      [dir + "/package.json"]: pkg(["next", "react", "@supabase/supabase-js"]),
+      [dir + "/supabase/migrations/001.sql"]: "create table sample (id int);",
+      [dir + "/.cursor/mcp.json"]: JSON.stringify({ url: "postgres://localhost/sample" }),
+    });
+    expect(evidence.facts.filter((f) => f.kind === "data_store" && f.claimType !== "not-found")).toEqual([]);
+    expect(evidence.project.frameworks).toEqual(["express"]);
+  });
+
   const sql = (body: string) => ({ "package.json": pkg(), "supabase/migrations/001.sql": body });
   const rls = (body: string) => evidenceOf(sql(body)).facts.find((f) => f.kind === "data_store")?.attributes.rowLevelSecurity;
 
