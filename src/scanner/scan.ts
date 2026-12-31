@@ -1,4 +1,4 @@
-import { buildEvidence, type FactDraft, type FindingDraft, type UnknownDraft } from "../evidence/build.js";
+import { buildEvidence, sortedLocations, type FactDraft, type FindingDraft, type UnknownDraft } from "../evidence/build.js";
 import { assertNoLeaks, createGuard, loadEnvValues } from "../evidence/redact.js";
 import type { EvidenceFile } from "../evidence/schema.js";
 import { ProjectFiles } from "../core/project.js";
@@ -53,7 +53,7 @@ export function mergeFacts(facts: FactDraft[]): FactDraft[] {
     if (group.length === 1) return group[0]!;
     const sorted = [...group].sort((a, b) => (a.key ?? "").localeCompare(b.key ?? ""));
     const locations = sorted.flatMap((f) => f.locations ?? []);
-    return { ...sorted[0]!, locations: locations.slice(0, MAX_LOCATIONS) };
+    return { ...sorted[0]!, locations: sortedLocations(locations).slice(0, MAX_LOCATIONS) };
   });
 }
 
@@ -103,7 +103,7 @@ export function dropRedundant(facts: FactDraft[]): FactDraft[] {
     }
     return true;
   });
-  return kept.map((f) => (folded.has(f) ? { ...f, locations: [...(f.locations ?? []), ...folded.get(f)!].slice(0, MAX_LOCATIONS) } : f));
+  return kept.map((f) => (folded.has(f) ? { ...f, locations: sortedLocations([...(f.locations ?? []), ...folded.get(f)!]).slice(0, MAX_LOCATIONS) } : f));
 }
 
 export interface ScanOptions {

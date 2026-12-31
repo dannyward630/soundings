@@ -232,3 +232,26 @@ describe("an AI SDK declared in package.json but never imported", () => {
     expect(evidence.unknowns.map((u) => u.id).sort()).toEqual(["UQ-ai-sdk-declared-unused", "UQ-unanalysed-code"]);
   });
 });
+
+describe("primary citations", () => {
+  const store = 'import { Pool } from "pg";\nexport const p = Pool;\n';
+  function citations(files: string[]) {
+    const root = project({
+      "package.json": JSON.stringify({ name: "citations", dependencies: { pg: "8" } }),
+      ...Object.fromEntries(files.map((file) => [file, store])),
+    });
+    const { evidence } = scan({ root, now: NOW });
+    return evidence.facts.find((f) => f.detector === "data-store/postgres")?.locations.map((l) => l.file);
+  }
+
+  it("cites runtime code first and retains the deployment script", () => {
+    expect(citations(["scripts/check.ts", "src/store.ts"])).toEqual(["src/store.ts", "scripts/check.ts"]);
+  });
+
+  it("chooses the primary citation before limiting the list", () => {
+    const scripts = Array.from({ length: 12 }, (_, i) => `scripts/check${i}.ts`);
+    const files = citations([...scripts, "src/store.ts"]);
+    expect(files).toHaveLength(10);
+    expect(files?.[0]).toBe("src/store.ts");
+  });
+});

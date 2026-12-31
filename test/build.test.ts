@@ -93,3 +93,14 @@ describe("buildEvidence", () => {
     expect(() => buildEvidence(base([{ ...openai, claimType: "not-found" }]))).toThrow();
   });
 });
+
+it.each(["src", "app", "lib"])("prefers nested %s code and keeps secondary citations stable", (dir) => {
+  const runtime = `packages/z/${dir}/store.ts`;
+  const other = ["a.ts", "e2e/check.ts", "examples/src/sample.ts", "scripts/db.ts", "src/tests/db.ts"];
+  const locations = [...other, runtime, runtime].map((file) => ({ file, line: 1 }));
+  const build = () => buildEvidence(base([{ ...openai, locations }])).facts[0]!.locations;
+  const result = build();
+  expect(result.map((l) => l.file)).toEqual([runtime, ...other]);
+  locations.reverse();
+  expect(build()).toEqual(result);
+});

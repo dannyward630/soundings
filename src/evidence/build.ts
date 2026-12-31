@@ -83,9 +83,28 @@ function allocate(prefix: string, preimages: string[]): string[] {
   });
 }
 
-function sortedLocations(locs: Location[] | undefined): Location[] {
+function citationRank(file: string): number {
+  const dirs = file.split("/").slice(0, -1);
+  if (dirs.some((dir) => ["scripts", "tests", "e2e", "examples"].includes(dir))) return 2;
+  return dirs.some((dir) => ["src", "app", "lib"].includes(dir)) ? 0 : 1;
+}
+
+// Pick the primary citation before the scanner caps the list. Keep the rest in file/line order.
+export function sortedLocations(locs: Location[] | undefined): Location[] {
   const out = [...(locs ?? [])].sort((a, b) => cmp(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0));
-  return out.filter((l, i) => i === 0 || l.file !== out[i - 1]!.file || l.line !== out[i - 1]!.line);
+  const unique = out.filter((l, i) => i === 0 || l.file !== out[i - 1]!.file || l.line !== out[i - 1]!.line);
+  let best = 0;
+  let rank = 3;
+  for (const [i, location] of unique.entries()) {
+    const candidate = citationRank(location.file);
+    if (candidate < rank) {
+      best = i;
+      rank = candidate;
+      if (rank === 0) break;
+    }
+  }
+  if (best > 0) unique.unshift(...unique.splice(best, 1));
+  return unique;
 }
 
 function canonicalAttributes(attrs: FactDraft["attributes"]): NonNullable<FactDraft["attributes"]> {

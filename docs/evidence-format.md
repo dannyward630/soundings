@@ -42,3 +42,11 @@ How a fact may appear in a document depends on its confidence: `high` can be sta
 ## Redaction guard
 
 Soundings checks the evidence file, its own logs and every generated document for known secret formats and for any value found in your project's `.env` files (template files such as `.env.example` are ignored, as are public-prefixed names like `NEXT_PUBLIC_*`). It fails loudly on a match. The error names the kind of leak and where, never the value, and env values are held in memory only.
+
+## Primary citations
+
+When several files support the same fact, the first location points to application code in
+`src/`, `app/` or `lib/` when available. Paths under `scripts/`, `tests/`, `e2e/` or
+`examples/` have lower priority even when they contain a nested `src/`. File and line
+order break ties. The other locations stay in file and line order, up to the existing
+limit of ten locations per merged fact.

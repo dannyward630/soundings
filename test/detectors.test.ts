@@ -877,7 +877,7 @@ describe("ORMs: Prisma and Drizzle", () => {
     const f = stores(prisma({ "prisma/schema.prisma": SCHEMA, "src/db.ts": client, "src/raw.ts": `import { Pool } from "pg";\nexport const p = Pool;\n` }, ["pg"]));
     expect(f.map((x) => `${x.subject}|${x.detector}`)).toEqual(["PostgreSQL|data-store/postgres"]);
     // The schema still backs the one fact, so nothing that supported it is lost.
-    expect(f[0]!.locations.map((l) => l.file)).toEqual(["prisma/schema.prisma", "src/raw.ts"]);
+    expect(f[0]!.locations.map((l) => l.file)).toEqual(["src/raw.ts", "prisma/schema.prisma"]);
     const unknowns = evidenceOf(prisma({ "prisma/schema.prisma": SCHEMA, "src/db.ts": client, "src/raw.ts": `import { Pool } from "pg";\n` }, ["pg"])).unknowns;
     expect(unknowns.filter((u) => u.topic === "Database hosting").map((u) => u.id)).toEqual(["UQ-postgresql-hosting"]);
   });
