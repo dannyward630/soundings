@@ -150,7 +150,7 @@ export function verifyText(source: string, evidence: EvidenceFile, answers: Answ
   const facts = new Map(evidence.facts.map((f) => [f.id, f]));
   const subjectNames = evidence.facts.filter((f) => f.claimType === "observed").map((f) => f.subject);
   // Paths and attribute values (including environment variable names) do not establish vendor use.
-  const evidenceText = lower([...evidence.facts.flatMap((f) => [f.subject, f.claim]), ...answers.answers.map((a) => a.value)].join(" "));
+  const factText = lower(evidence.facts.flatMap((f) => [f.subject, f.claim]).join("\n"));
   const { sentences, noticePresent } = sentencesOf(source);
   let withRefs = 0;
 
@@ -169,12 +169,16 @@ export function verifyText(source: string, evidence: EvidenceFile, answers: Answ
     }
 
     if (refs.length === 0) {
-      const vendor = unlistedVendor(body, evidenceText);
+      const vendor = unlistedVendor(body, factText);
       if (mentioned.length > 0 || numbers.length > 0 || places.length > 0) {
         const what = [...mentioned, ...numbers, ...places].slice(0, 3).join(", ");
         add("error", "missing-reference", b, `States something specific (${what}) with no evidence or answer reference.`);
       } else if (vendor) {
-        add("warning", "unreferenced-statement", b, `Names "${vendor}" as part of how the project works, but cites no source and the evidence doesn't mention "${vendor}".`);
+        const answer = answers.answers.find((a) => lower(a.value).includes(lower(vendor)));
+        const message = answer
+          ? `Names "${vendor}" without citing a source. Check whether answer [${answer.id}] supports this statement.`
+          : `Names "${vendor}" as part of how the project works, but cites no source and the evidence doesn't mention "${vendor}".`;
+        add("warning", "unreferenced-statement", b, message);
       } else if (NEGATION.test(body) && DATA_VERB.test(body)) {
         add("warning", "unreferenced-statement", b, "Says something is not done with data (sent, shared, stored, logged, collected, sold and the like) but cites no source. A claim that something does not happen needs a source too.");
       } else if (PROJECT_LANGUAGE.test(body)) {
@@ -309,7 +313,7 @@ function recipientOf(after: string): string {
   return kept.join(",").trim().split(/\s+/).slice(0, RECIPIENT_WORDS + 1).join(" ");
 }
 
-/** The first capitalised name in a vendor position that the evidence never mentions. */
+/** The first capitalised name in a vendor position absent from fact subjects and claims. */
 function unlistedVendor(body: string, evidenceText: string): string | undefined {
   for (const m of body.matchAll(VENDOR_POSITION)) {
     const name = m[1]!.replace(/["'”’)]?[.,;:]*$/, "");

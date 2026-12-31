@@ -481,7 +481,13 @@ describe("uncited statements beyond the built-in vendor list (recorded bad outpu
         expect(codes(`Emails are ${verb} OpenAI.`, ev)).toEqual(["missing-reference"]);
         expect(codes(`Emails are ${verb} OpenAI [${openai}].`, ev)).toEqual([]);
         expect(warnings(`Emails are ${verb} Mailroom.`, ev)).toEqual([]);
-        expect(warnings(`Emails are ${verb} Postbox.`, ev, provided)).toEqual([]);
+        const draft = `${DRAFT_NOTICE}\n\nEmails are ${verb} Postbox.`;
+        const result = verifyText(draft, ev, provided);
+        expect(result.issues).toMatchObject([
+          { severity: "warning", code: "unreferenced-statement", message: expect.stringContaining("A-001") },
+        ]);
+        expect(verifyFailed(result, true)).toBe(true);
+        expect(verifyText(`${DRAFT_NOTICE}\n\nEmails are ${verb} Postbox [A-001].`, ev, provided).issues).toEqual([]);
       }
       expect(warnings("Data is deleted from January onwards.", ev)).toEqual([]);
       expect(warnings("Data is deleted from Monday onwards.", ev)).toEqual([]);
