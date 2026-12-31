@@ -1,0 +1,85 @@
+{
+  "fixture": "fastapi-worker",
+  "project": {
+    "languages": [
+      "python"
+    ],
+    "frameworks": [
+      "fastapi"
+    ]
+  },
+  "facts": [
+    {
+      "kind": "ai_provider",
+      "subject": "No AI provider found",
+      "detector": "ai-provider/none-found",
+      "key": "project",
+      "files": [
+        "app/main.py"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "kind": "auth",
+      "subject": "No sign-in found",
+      "detector": "auth/none-found",
+      "key": "project",
+      "files": [
+        "app/main.py"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "kind": "client_side_exposure",
+      "subject": "Browser-exposed secrets",
+      "detector": "client-exposure/public-secret-name",
+      "key": "project",
+      "files": [
+        "app/main.py"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "kind": "data_store",
+      "subject": "No database found",
+      "detector": "data-store/none-found",
+      "key": "project",
+      "files": [
+        "app/main.py"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "kind": "logging",
+      "subject": "Request-body logging",
+      "detector": "logging/request-body",
+      "key": "project",
+      "files": [
+        "app/main.py"
+      ],
+      "confidence": "medium"
+    },
+    {
+      "kind": "secret_handling",
+      "subject": "Hard-coded keys",
+      "detector": "secrets/hardcoded-patterns",
+      "key": "project",
+      "files": [
+        "app/main.py"
+      ],
+      "confidence": "medium"
+    }
+  ],
+  "unknowns": [
+    "hosting-location"
+  ],
+  "decoys": [
+    {
+      "kind": "logging",
+      "subject": "Server logs",
+      "file": "app/main.py",
+      "contains": "job_skipped",
+      "why": "The worker only shares a parameter name with the route."
+    }
+  ]
+}

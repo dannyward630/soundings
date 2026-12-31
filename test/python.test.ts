@@ -1,3 +1,5 @@
+import { verifyText } from "../src/verify/verify.js";
+import { emptyAnswers } from "../src/questions/answers-file.js";
 import { describe, expect, it } from "vitest";
 import { tokenizePython } from "../src/scanner/python/tokenize.js";
 import { callsOf, functionsOf, importsOf } from "../src/scanner/python/parse.js";
@@ -464,5 +466,35 @@ describe("python sqlite3", () => {
       'SQLite|data-store/sqlite|[{"file":"scripts/import_legacy.py","line":1}]',
     ]);
     expect(e.unknowns.map((u) => u.id)).toEqual(["UQ-retention-deletion", "UQ-sql-database-hosting", "UQ-sqlite-hosting"]);
+  });
+});
+
+describe("Python route log scope", () => {
+  const route = '@app.get("/jobs/{job_id}")\ndef status(job_id: str):\n    return job_id\n';
+  const worker = 'def run_job(job_id):\n    logger.info("skipped", job_id)\n';
+  const read = (body: string) => evidenceOf({ "app.py": body });
+  const log = (body: string) => read(body).facts.find((f) => f.detector === "logging/request-body" && f.claimType === "observed");
+  const contradicts = (body: string) => {
+    const evidence = read(body);
+    const id = evidence.facts.find((f) => f.kind === "logging")!.id;
+    const result = verifyText(`The app does not log request bodies [${id}].`, evidence, emptyAnswers());
+    return result.issues.some((i) => i.code === "absence-contradicts-source");
+  };
+
+  it("does not attribute a worker, module or neighboring handler log to a route", () => {
+    expect(contradicts(worker + route)).toBe(false);
+    expect(log(route + worker)).toBeUndefined();
+    expect(log(route + "logger.info(job_id)")).toBeUndefined();
+    expect(log(route + '@app.post("/x")\nasync def x(payload):\n    logger.info(job_id)')).toBeUndefined();
+  });
+
+  it("keeps path parameters and multiline logs in the owning method", () => {
+    const body = 'class Jobs:\n    @router.get("/jobs/{job_id}")\n    async def status(self, job_id: int):\n        if job_id:\n            logger.info(\n                job_id\n            )';
+    expect(log(body)?.locations).toEqual([{ file: "app.py", line: 5 }]);
+    expect(contradicts(body)).toBe(true);
+  });
+
+  it.each(["", '@app.post("/x")\n'])("retains request-derived variables with decorator %s", (decorator) => {
+    expect(log(decorator + "async def handle(request):\n    body = await request.json()\n    logger.info(body)")).toBeDefined();
   });
 });

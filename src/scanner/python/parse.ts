@@ -378,13 +378,26 @@ function isLogCall(c: PyCall): boolean {
 
 /** The first log call that writes request content, or null. */
 export function loggedRequestBody(lines: PyLine[], calls: PyCall[], funcs: PyFunc[]): { line: number } | null {
-  const inputs = handlerInputs(funcs);
+  const handlers = new Map(funcs.filter(isRouteHandler).map((f) => [f.line, f]));
+  const scopes: { indent: number; inputs: Set<string> }[] = [];
+  let next = 0;
   const reqVars = requestVariables(lines);
   for (const c of calls) {
     if (!isLogCall(c)) continue;
     if (readsRequestBody(c.args)) return { line: c.line };
     const used = dependsOn(c.args);
-    if ([...used].some((n) => reqVars.has(n) || inputs.has(n))) return { line: c.line };
+    if ([...used].some((n) => reqVars.has(n))) return { line: c.line };
+
+    // Calls and logical lines are in source order. A dedent ends the route
+    // before a sibling decorator, helper or module-level statement can use its names.
+    while (next < lines.length && lines[next]!.line <= c.line) {
+      const l = lines[next++]!;
+      while (scopes.length && scopes.at(-1)!.indent >= l.indent) scopes.pop();
+      const handler = handlers.get(l.line);
+      if (handler) scopes.push({ indent: l.indent, inputs: handlerInputs([handler]) });
+    }
+    const inputs = scopes.at(-1)?.inputs;
+    if (inputs && [...used].some((n) => inputs.has(n))) return { line: c.line };
   }
   return null;
 }

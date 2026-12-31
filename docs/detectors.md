@@ -79,7 +79,7 @@ When Prisma, Drizzle or Django settings name the same engine as a client import 
 
 ## Python
 
-Python is read with a small built-in tokenizer, not a parser dependency. Comments and strings (including docstrings) are never mistaken for code, so a library named in a comment, a docstring or a test file is not a use. The detectors that read JavaScript also read Python imports and calls and report the same facts (`ai-provider/*`, `data-flow/ai-request-payload`, `third-party/*`, `secrets/env-usage`, `logging/request-body`). For Python they also read `os.environ`, `os.getenv` and pydantic `BaseSettings` fields for secret names, and treat route-handler parameters (`@router.post`) as request content when tracing what reaches a prompt or a log. Virtual environments and tool caches are skipped.
+Python is read with a small built-in tokenizer, not a parser dependency. Comments and strings (including docstrings) are never mistaken for code, so a library named in a comment, a docstring or a test file is not a use. The detectors that read JavaScript also read Python imports and calls and report the same facts (`ai-provider/*`, `data-flow/ai-request-payload`, `third-party/*`, `secrets/env-usage`, `logging/request-body`). For Python they also read `os.environ`, `os.getenv` and pydantic `BaseSettings` fields for secret names, and treat route-handler parameters (`@router.post`) as request content when tracing what reaches a prompt or a log. For logging, a parameter name counts only inside its own route handler. Direct reads of the request body and variables assigned from those reads still count outside routes. Virtual environments and tool caches are skipped.
 
 Detectors added for Python and the Azure stack:
 
