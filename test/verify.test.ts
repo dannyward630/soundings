@@ -459,6 +459,35 @@ describe("sentence splitting", () => {
 });
 
 describe("uncited statements beyond the built-in vendor list (recorded bad outputs)", () => {
+  describe("vendor names in scan metadata (#61)", () => {
+    const env = evidenceOf({ "src/transcribe.ts": "export const key = process.env.DEEPGRAM_API_KEY;" });
+    const sync = evidenceOf({ "src/gmail/sync.ts": "export function sync(token: string) { return process.env.SYNC_SECRET + token; }" });
+
+    it.each([
+      { ev: env, sentence: "Call audio is transcribed by Deepgram.", vendor: "Deepgram" },
+      { ev: sync, sentence: "Job emails are handled by Gmail.", vendor: "Gmail" },
+      { ev: sync, sentence: "Job emails are read from Outlook.", vendor: "Outlook" },
+    ])("flags $sentence", ({ ev, sentence, vendor }) => {
+      const result = verifyText(`${DRAFT_NOTICE}\n\n${sentence}`, ev, emptyAnswers());
+      expect(result.issues).toMatchObject([
+        { severity: "warning", code: "unreferenced-statement", message: expect.stringContaining(`"${vendor}"`) },
+      ]);
+    });
+
+    it("uses subjects, claims and answer values without relaxing the citation requirement for known entities", () => {
+      const ev = { ...notes, facts: [{ ...notes.facts.find((f) => f.id === openai)!, claim: "Mail processing uses Mailroom." }] };
+      const provided = setAnswer(emptyAnswers(), "profile.mail", "Postbox", NOW);
+      for (const verb of ["handled by", "read from"]) {
+        expect(codes(`Emails are ${verb} OpenAI.`, ev)).toEqual(["missing-reference"]);
+        expect(codes(`Emails are ${verb} OpenAI [${openai}].`, ev)).toEqual([]);
+        expect(warnings(`Emails are ${verb} Mailroom.`, ev)).toEqual([]);
+        expect(warnings(`Emails are ${verb} Postbox.`, ev, provided)).toEqual([]);
+      }
+      expect(warnings("Data is deleted from January onwards.", ev)).toEqual([]);
+      expect(warnings("Data is deleted from Monday onwards.", ev)).toEqual([]);
+    });
+  });
+
   // From a field-test draft: each of these passed --strict with no message before.
   const ISSUE_DRAFT = [
     "Payments are handled by PayPal.",

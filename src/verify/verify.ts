@@ -58,8 +58,8 @@ export const OVERCLAIM =/\b(compliant|certified|guarantee[sd]?|guaranteeing|full
 const NEGATION = /\b(never|no|none|not|without|nothing|cannot)\b|\b\w+n['’]t\b/i;
 /** Each verb in base, -s, past and -ing form. docs/verify.md lists the base forms in this order. */
 const DATA_VERB = /\b(send|sends|sent|sending|share|shares|shared|sharing|store|stores|stored|storing|log|logs|logged|logging|transmit|transmits|transmitted|transmitting|collect|collects|collected|collecting|upload|uploads|uploaded|uploading|retain|retains|retained|retaining|sell|sells|sold|selling|leave|leaves|left|leaving)\b/i;
-/** A capitalised name where a vendor would sit: "handled by X", "stored in X", "sent to X", "signed in with X". */
-const VENDOR_POSITION = /\b(?:by|in|to|with)\s+["'“‘(]?([A-Z][\w.&-]*(?:\s+[A-Z][\w.&-]*)*)/g;
+/** A capitalised name where a vendor would sit: "handled by X", "stored in X", "sent to X", "signed in with X", "read from X". */
+const VENDOR_POSITION = /\b(?:by|in|to|with|from)\s+["'“‘(]?([A-Z][\w.&-]*(?:\s+[A-Z][\w.&-]*)*)/g;
 /** Capitalised words that are not vendors: our own names, formats, document parts, months and days. */
 const NOT_VENDORS = new Set(
   "soundings seaworthy dynamo markdown html json csv pdf word docx xlsx yaml section table appendix part figure article chapter page step the this that these those a an our your their its it january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday english".split(" "),
@@ -149,7 +149,8 @@ export function verifyText(source: string, evidence: EvidenceFile, answers: Answ
   const texts = sourceTexts(evidence, answers);
   const facts = new Map(evidence.facts.map((f) => [f.id, f]));
   const subjectNames = evidence.facts.filter((f) => f.claimType === "observed").map((f) => f.subject);
-  const evidenceText = lower(evidence.facts.map((f) => texts.get(f.id) ?? "").join(" "));
+  // Paths and attribute values (including environment variable names) do not establish vendor use.
+  const evidenceText = lower([...evidence.facts.flatMap((f) => [f.subject, f.claim]), ...answers.answers.map((a) => a.value)].join(" "));
   const { sentences, noticePresent } = sentencesOf(source);
   let withRefs = 0;
 
