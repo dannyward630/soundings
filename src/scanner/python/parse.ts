@@ -294,8 +294,6 @@ const AI_CALL_TAILS: string[][] = [
   ["embeddings", "create"],
   ["messages", "create"],
   ["messages", "stream"],
-  ["generate_content"],
-  ["generate_content_async"],
   ["generate_text"],
   ["chat", "complete"],
   ["chat", "complete_async"],
@@ -304,8 +302,8 @@ const AI_CALL_TAILS: string[][] = [
 ];
 const CONTENT_KEYS: ReadonlySet<string> = new Set(["content", "prompt", "input", "contents", "text", "system", "messages", "query"]);
 /**
- * Calls that take the prompt itself as their first argument (`model.generate_content(prompt)`), read only on a
- * receiver and only when the caller says the file imports Google's own SDK (`positional` in `aiPayload`).
+ * Google methods require a receiver and SDK import for both keyword and positional prompts.
+ * Vertex AI retains its existing keyword-only detection.
  */
 const POSITIONAL_PROMPT_TAILS: string[][] = [["generate_content"], ["generate_content_async"]];
 
@@ -339,6 +337,7 @@ export function aiPayload(
   ownTails: string[][] = [],
   positional = false,
   sdkNames: ReadonlySet<string> = new Set(),
+  vertexAi = false,
 ): { confidence: "high" | "medium"; line: number } | null {
   const params = new Set(funcs.flatMap((f) => f.params));
   const defined = new Set(funcs.map((f) => f.name));
@@ -347,13 +346,14 @@ export function aiPayload(
   let best: { confidence: "high" | "medium"; line: number } | null = null;
 
   for (const c of calls) {
-    if (!AI_CALL_TAILS.some((t) => callEndsWith(c.chain, t)) && !ownTails.some((t) => c.chain.length > t.length && callEndsWith(c.chain, t))) continue;
+    const googleCall = (positional || vertexAi) && c.chain.length > 1 && POSITIONAL_PROMPT_TAILS.some((t) => callEndsWith(c.chain, t));
+    if (!googleCall && !AI_CALL_TAILS.some((t) => callEndsWith(c.chain, t)) && !ownTails.some((t) => c.chain.length > t.length && callEndsWith(c.chain, t))) continue;
     // A dotted tail needs a receiver: a bare `messages.create(...)` or `chat.completions.create(...)` is the project's own object (#57).
     if (c.chain.length > 1 && AI_CALL_TAILS.some((t) => t.length === c.chain.length && callEndsWith(c.chain, t))) continue;
     // A bare `generate_text(...)` is the SDK's only when imported from it by that name and not defined in the file.
     if (c.chain.length === 1 && (!sdkNames.has(c.chain[0]!) || defined.has(c.chain[0]!))) continue;
     const roots = new Set<string>();
-    const first = positional && c.chain.length > 1 && POSITIONAL_PROMPT_TAILS.some((t) => callEndsWith(c.chain, t)) ? firstPositional(c.args) : null;
+    const first = positional && googleCall ? firstPositional(c.args) : null;
     for (const v of [...(first ? [first] : []), ...valuesOf(c.args, CONTENT_KEYS)]) {
       if (v.length === 1 && v[0]!.t === "str" && !isFString(v[0]!.s)) continue; // a fixed string
       for (const n of dependsOn(v)) roots.add(n);

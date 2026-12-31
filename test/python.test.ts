@@ -107,6 +107,19 @@ describe("python detectors", () => {
     expect(flow(mistral.replace("'content': q", "'content': 'Say hello.'"))).toEqual([]);
   });
 
+  it.each(["generate_content", "generate_content_async"])("ignores a page renderer's %s call next to OpenAI", (method) => {
+    const code = `from openai import OpenAI\ndef render(slug):\n    return pages.${method}(contents=slug)`;
+    const facts = evidenceOf({ "render.py": code }).facts;
+    expect(facts).toContainEqual(expect.objectContaining({ kind: "ai_provider", subject: "OpenAI" }));
+    expect(facts.filter((f) => f.kind === "data_flow")).toEqual([]);
+  });
+
+  it.each(["google.generativeai", "google.genai", "vertexai.generative_models"])("reads keyword prompts with %s", (sdk) => {
+    const code = `import ${sdk}\ndef ask(note):\n    return model.generate_content(contents=note)`;
+    const flows = evidenceOf({ "ask.py": code }).facts.filter((f) => f.kind === "data_flow");
+    expect(flows.map((f) => [f.subject, f.confidence, f.locations[0]?.line])).toEqual([["Google AI", "high", 3]]);
+  });
+
   it("traces a prompt passed positionally to Gemini's generate_content, and ignores a fixed one", () => {
     const flow = (code: string) => evidenceOf({ "app/a.py": code }).facts.filter((f) => f.kind === "data_flow").map((f) => `${f.subject}|${f.confidence}|${f.locations?.[0]?.line}`);
     const head = 'import google.generativeai as genai\n\nmodel = genai.GenerativeModel("gemini-2.5-flash")\n\n\n';

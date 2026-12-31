@@ -199,8 +199,6 @@ const AI_CALL_TAILS: string[][] = [
   ["messages", "stream"],
   ["images", "generate"],
   ["images", "edit"],
-  ["generateContent"],
-  ["generateContentStream"],
   ["chat", "complete"],
   ["chat", "stream"],
 ];
@@ -216,7 +214,7 @@ const AI_CALL_FUNCTIONS = new Set(["generateText", "streamText", "generateObject
 const AI_CALL_MODULES = new Set(["ai"]);
 const CONTENT_KEYS = new Set(["content", "prompt", "input", "contents", "text", "system", "messages"]);
 /**
- * Calls that take the prompt itself as their first argument (`model.generateContent(prompt)`), read only
+ * Both object and positional prompts on these Google methods are read only
  * on a receiver and only in files that import Google's own SDK (`POSITIONAL_PROMPT_SDKS`). Other SDKs take
  * an options object there, and other objects have methods of the same name, so elsewhere it is not read.
  */
@@ -295,7 +293,9 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
   // `positional`: a first argument of a shape that can carry text is the prompt. `input`: any first argument is.
   const sends: Array<{ args: Node[]; line?: number; positional?: boolean; input?: boolean }> = [];
   for (const call of calls(f.ast)) {
+    const positional = positionalSdk && call.chain !== null && call.chain.length > 1 && POSITIONAL_PROMPT_TAILS.some((t) => endsWith(call.chain!, t));
     const isAiCall =
+      positional ||
       (call.chain !== null && isAiCallChain(call.chain)) ||
       (call.chain !== null && call.chain.length === 1 && call.node.type === "CallExpression" && AI_CALL_FUNCTIONS.has(fnScope(call.chain[0]!, call.node.callee) ?? "")) ||
       (call.chain !== null && ownTails.some((t) => call.chain!.length > t.length && endsWith(call.chain, t)));
@@ -306,7 +306,6 @@ function payloadIn(f: JsFile, providers: ProviderSpec[]): { confidence: "high" |
       continue;
     }
     if (isAiCall && call.node.type === "CallExpression") {
-      const positional = positionalSdk && call.chain!.length > 1 && POSITIONAL_PROMPT_TAILS.some((t) => endsWith(call.chain, t));
       sends.push({ args: call.node.arguments, ...(call.line ? { line: call.line } : {}), ...(positional ? { positional } : {}) });
     }
   }
@@ -363,7 +362,7 @@ const dataFlowDetector: Detector = {
       const modules = providers.flatMap((p) => p.pyModules);
       // Names imported from the SDK (`from google.generativeai import generate_text`): only these count as bare calls.
       const sdkNames = new Set(f.imports.filter((i) => modules.some((m) => withinModule(i.module, m))).flatMap((i) => i.names));
-      const payload = aiPayload(f.lines, f.calls, f.funcs, providers.flatMap((p) => p.calls?.py ?? []), !!importsPy(f, ...POSITIONAL_PROMPT_SDKS.py), sdkNames);
+      const payload = aiPayload(f.lines, f.calls, f.funcs, providers.flatMap((p) => p.calls?.py ?? []), !!importsPy(f, ...POSITIONAL_PROMPT_SDKS.py), sdkNames, !!importsPy(f, "vertexai"));
       if (!payload) continue;
       for (const p of providers) {
         facts.push({

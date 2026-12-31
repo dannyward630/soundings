@@ -579,6 +579,20 @@ describe("data flow to AI providers", () => {
         .facts.filter((f) => f.kind === "data_flow")
         .map((f) => `${f.subject}|${f.confidence}|${f.locations.map((l) => `${l.file}:${l.line}`).join(",")}`);
     const callIn = (body: string, before = "") => flows({ "src/ai.ts": `${gHead}${before}export async function ask(note: string, image: { inlineData: { data: string; mimeType: string } }) {\n  return ${body};\n}\n` });
+    it.each(["generateContent", "generateContentStream"])("ignores a CMS %s call next to OpenAI", (method) => {
+      const code = `import OpenAI from "openai";\nexport const render = (slug) => cms.${method}({ contents: slug });`;
+      const facts = evidenceOf({ "package.json": pkg(["openai"]), "render.js": code }).facts;
+      expect(facts).toContainEqual(expect.objectContaining({ kind: "ai_provider", subject: "OpenAI" }));
+      expect(facts.filter((f) => f.kind === "data_flow")).toEqual([]);
+    });
+
+    it("reads object prompts on Google receivers only", () => {
+      expect(callIn("model.generateContent({ contents: note })")).toEqual(["Google AI|high|src/ai.ts:5"]);
+      expect(callIn("generateContent({ contents: note })")).toEqual([]);
+      const code = 'import { GoogleGenAI } from "@google/genai";\nexport function ask(note) { return ai.models.generateContent({ model, contents: note }); }';
+      expect(flows({ "ask.js": code }, ["@google/genai"])).toEqual(["Google AI|high|ask.js:2"]);
+    });
+
 
     it("flags the issue's reproduction: a template literal built from a parameter, at the call line", () => {
       const code = `import { GoogleGenerativeAI } from "@google/generative-ai";\n\nconst genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY ?? "");\n\nexport async function summarise(note: string): Promise<string> {\n  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });\n  const result = await model.generateContent(\`Summarise this note: \${note}\`);\n  return result.response.text();\n}\n`;

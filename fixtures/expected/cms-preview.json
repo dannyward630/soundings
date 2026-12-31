@@ -1,0 +1,18 @@
+{
+  "fixture": "cms-preview",
+  "project": { "languages": ["javascript", "python"], "frameworks": [] },
+  "facts": [
+    {"kind": "auth", "subject": "No sign-in found", "detector": "auth/none-found", "key": "project", "files": ["package.json"], "confidence": "medium"},
+    {"kind": "client_side_exposure", "subject": "Browser-exposed secrets", "detector": "client-exposure/public-secret-name", "key": "project", "files": ["package.json"], "confidence": "medium"},
+    {"kind": "data_store", "subject": "No database found", "detector": "data-store/none-found", "key": "project", "files": ["package.json"], "confidence": "medium"},
+    {"kind": "logging", "subject": "Request-body logging", "detector": "logging/request-body", "key": "project", "files": ["package.json"], "confidence": "medium"},
+    {"kind": "secret_handling", "subject": "Hard-coded keys", "detector": "secrets/hardcoded-patterns", "key": "project", "files": ["package.json"], "confidence": "medium"},
+
+    { "kind": "ai_provider", "subject": "OpenAI", "detector": "ai-provider/openai-sdk", "key": "preview.js", "files": ["preview.js", "preview.py"], "confidence": "high" }
+  ],
+  "unknowns": ["openai-data-use"],
+  "decoys": [
+    { "kind": "data_flow", "subject": "OpenAI", "file": "preview.js", "contains": "cms.generateContent({ contents: slug })", "why": "The CMS renders a page. OpenAI only receives a fixed prompt." },
+    { "kind": "data_flow", "subject": "OpenAI", "file": "preview.py", "contains": "pages.generate_content(contents=slug)", "why": "The page renderer is unrelated to the fixed OpenAI prompt." }
+  ]
+}
